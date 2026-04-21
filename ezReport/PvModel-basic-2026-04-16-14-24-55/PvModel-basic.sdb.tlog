@@ -1,0 +1,9 @@
+﻿索引超出范围。必须为非负值并小于集合大小。
+参数名: index
+   在 System.ThrowHelper.ThrowArgumentOutOfRangeException(ExceptionArgument argument, ExceptionResource resource)
+   在 System.Collections.Generic.List`1.get_Item(Int32 index)
+   在 CSI.CSICommon.DockContentCollection.get_Item(Int32 index)
+   在 CSI.SAP2000.MainForm.MainForm_ResizeEnd(Object sender, EventArgs e)
+   在 System.Windows.Forms.Form.OnResizeEnd(EventArgs e)
+   在 System.Windows.Forms.Form.WndProc(Message& m)
+   在 System.Windows.Forms.NativeWindow.Callback(IntPtr hWnd, Int32 msg, IntPtr wparam, IntPtr lparam)
