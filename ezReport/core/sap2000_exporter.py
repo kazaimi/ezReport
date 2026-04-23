@@ -52,14 +52,22 @@ class SAP2000AutomatedExporter:
             print(f"SAP2000 启动失败: {e}")
             return False
 
-    def open_model(self, filepath: str) -> bool:
+    def open_model(self, filepath: str, callback=None) -> bool:
         """打开模型文件"""
         if not self.sap_model:
             return False
 
         try:
             filepath = os.path.abspath(filepath)
+            path_repr = repr(filepath)
             print(f"正在打开模型: {filepath}")
+            print(f"即将传入的路径是: {path_repr}")  # 调试：检查路径编码
+
+            # 显示路径信息（通过 callback 和 弹窗）
+            if callback: callback(f"路径调试: {path_repr}")
+
+            # 保存路径信息供后续错误显示
+            self._last_path_repr = path_repr
 
             if not os.path.exists(filepath):
                 print(f"文件不存在: {filepath}")
@@ -71,6 +79,8 @@ class SAP2000AutomatedExporter:
             return True
         except Exception as e:
             print(f"打开模型失败: {e}")
+            # 在错误信息中包含路径调试信息
+            self._open_error = f"{e}\n\n路径调试信息:\n传入路径: {self._last_path_repr if hasattr(self, '_last_path_repr') else filepath}"
             return False
 
     def close_model(self, save: bool = False):
@@ -92,23 +102,60 @@ class SAP2000AutomatedExporter:
         self.sap_app = None
         self._self_started = False
 
-    def export_table(self, table_key: str, filepath: str) -> bool:
-        """下达 API 指令生成 CSV。第三个参数组名为 'ALL' 代表不限组。"""
+    def export_table(self, table_key: str, filepath: str, timeout: int = 120) -> bool:
+        """下达 API 指令生成 CSV。第三个参数组名为 'ALL' 代表不限组。
+
+        Args:
+            table_key: 表格名称
+            filepath: 输出文件路径
+            timeout: 超时时间（秒），默认120秒
+
+        Returns:
+            bool: 是否成功
+        """
         if not self.sap_model:
+            print(f"导出 {table_key} 失败: SAP2000 未连接")
             return False
 
-        tables = self.sap_model.DatabaseTables
-        try:
-            # GetTableForDisplayCSVFile(TableKey, FieldKeyList, GroupName, TableVersion, FileName)
-            # 在 python OAPI 中返回的是一个结构包 [(), 1, 0]，最后面若是 0 表示成功。
-            ret = tables.GetTableForDisplayCSVFile(table_key, [], 'ALL', 0, filepath)
-            print(f"导出 {table_key} 返回状态: {ret}")
-            if type(ret) in (list, tuple) and len(ret) > 1:
-                return ret[-1] == 0
-            return True
-        except Exception as e:
-            print(f"导出 {table_key} 遭遇异常: {e}")
+        import threading
+        result = {'success': False, 'error': None, 'done': False}
+
+        def _do_export():
+            try:
+                tables = self.sap_model.DatabaseTables
+                # GetTableForDisplayCSVFile(TableKey, FieldKeyList, GroupName, TableVersion, FileName)
+                ret = tables.GetTableForDisplayCSVFile(table_key, [], 'ALL', 0, filepath)
+                print(f"导出 {table_key} 返回状态: {ret}")
+                if type(ret) in (list, tuple) and len(ret) > 1:
+                    result['success'] = ret[-1] == 0
+                else:
+                    result['success'] = True
+            except Exception as e:
+                result['error'] = str(e)
+                print(f"导出 {table_key} 遭遇异常: {e}")
+            finally:
+                result['done'] = True
+
+        # 在线程中执行导出
+        thread = threading.Thread(target=_do_export, daemon=True)
+        thread.start()
+        thread.join(timeout=timeout)
+
+        if not result['done']:
+            print(f"导出 {table_key} 超时 ({timeout}秒)")
             return False
+
+        if result['error']:
+            print(f"导出 {table_key} 失败: {result['error']}")
+            return False
+
+        # 验证文件是否生成
+        if result['success'] and os.path.exists(filepath):
+            size = os.path.getsize(filepath)
+            print(f"导出 {table_key} 成功: {size} bytes")
+            return True
+
+        return result['success']
 
     def _select_all_load_cases(self, callback=None):
         """选中所有荷载工况、组合和荷载模式"""
@@ -203,46 +250,56 @@ class SAP2000AutomatedExporter:
         # 核心关键：必须在后台强制勾选所有的分析工况与组合，否则导出的内力大表是空的空壳！
         self._select_all_load_cases(callback)
 
-        target_tables = {
-            "Groups 2 - Assignments": "Group Assignments.csv",
-            "Frame Section Assignments": "Frame Section Assignments.csv",
-            "Joint Reactions": "Joint Reactions.csv",
-            "Element Forces - Frames": "Element Forces - Frames.csv",
-        }
+        target_tables = [
+            (["Groups 2 - Assignments", "Group Assignments", "Groups - Assignments"], "Group Assignments.csv"),
+            (["Frame Section Assignments", "Frame Section Prop Assignments"], "Frame Section Assignments.csv"),
+            (["Joint Reactions"], "Joint Reactions.csv"),
+            (["Element Forces - Frames", "Frame Forces", "Element Forces - Frame"], "Element Forces - Frames.csv"),
+        ]
 
         # 导出节点相关表格
         joint_tables = [
-            ("Joint Loads - Force", "Joint Load Assignments.csv"),
-            ("Connectivity - Frame", "Connectivity.csv"),
-            ("Joint Coordinates", "Joint Coordinates.csv"),
+            (["Joint Loads - Force", "Joint Loads"], "Joint Load Assignments.csv"),
+            (["Connectivity - Frame", "Connectivity", "Frame Connectivity"], "Connectivity.csv"),
+            (["Joint Coordinates", "Point Coordinates", "Joint Coords"], "Joint Coordinates.csv"),
         ]
 
-        for table_name, file_name in joint_tables:
+        for table_names, file_name in joint_tables:
             fullpath = os.path.abspath(os.path.join(output_dir, file_name))
-            if callback: callback(f"尝试导出: {table_name} ...")
-            res = self.export_table(table_name, fullpath)
-            if res and os.path.exists(fullpath):
-                size = os.path.getsize(fullpath)
-                if size > 100:  # 确保有实际数据
-                    if callback: callback(f"OK: {table_name} 导出成功 ({size} bytes)")
-            else:
-                if callback: callback(f"跳过: {table_name} 不可用")
+            if callback: callback(f"尝试导出: {table_names[0]} ...")
+
+            exported = False
+            for table_name in table_names:
+                res = self.export_table(table_name, fullpath, timeout=60)
+                if res and os.path.exists(fullpath):
+                    size = os.path.getsize(fullpath)
+                    if size > 100:  # 确保有实际数据
+                        if callback: callback(f"OK: {table_name} 导出成功 ({size} bytes)")
+                        exported = True
+                        break
+
+            if not exported:
+                if callback: callback(f"跳过: {table_names[0]} 不可用或超时")
 
         success = True
-        for tk, filename in target_tables.items():
+        for table_names, filename in target_tables:
             fullpath = os.path.abspath(os.path.join(output_dir, filename))
-            if callback: callback(f"正在导出: {tk} ...")
-            res = self.export_table(tk, fullpath)
-            if not res:
-                if callback: callback(f"WARNING: 表格 {tk} 导出失败或模型中不存在此数据。")
+            if callback: callback(f"正在导出: {table_names[0]} ...")
+
+            exported = False
+            for table_name in table_names:
+                res = self.export_table(table_name, fullpath, timeout=120)
+                if res:
+                    # 检查文件大小
+                    if os.path.exists(fullpath):
+                        size = os.path.getsize(fullpath)
+                        if callback: callback(f"OK: {table_name} 导出成功 ({size} bytes)")
+                        exported = True
+                        break
+
+            if not exported:
+                if callback: callback(f"WARNING: 表格 {table_names[0]} 导出失败、超时或模型中不存在此数据。")
                 success = False
-            else:
-                # 检查文件大小
-                if os.path.exists(fullpath):
-                    size = os.path.getsize(fullpath)
-                    if callback: callback(f"OK: {tk} 导出成功 ({size} bytes)")
-                else:
-                    if callback: callback(f"OK: {tk} 导出成功")
 
         # 主动断开脱离
         self.sap_model = None
@@ -279,8 +336,11 @@ class SAP2000AutomatedExporter:
 
         # Step 3: 打开模型
         if callback: callback(f"打开模型: {os.path.basename(model_path)}")
-        if not self.open_model(model_path):
-            if callback: callback("ERROR: 无法打开模型文件。")
+        if not self.open_model(model_path, callback):
+            error_detail = "ERROR: 无法打开模型文件。"
+            if hasattr(self, '_open_error'):
+                error_detail += f"\n\n详细信息:\n{self._open_error}"
+            if callback: callback(error_detail)
             self.quit()
             return False
 
@@ -319,42 +379,54 @@ class SAP2000AutomatedExporter:
 
         # Step 7: 导出节点相关表格
         joint_tables = [
-            ("Joint Loads - Force", "Joint Load Assignments.csv"),
-            ("Connectivity - Frame", "Connectivity.csv"),
-            ("Joint Coordinates", "Joint Coordinates.csv"),
+            (["Joint Loads - Force", "Joint Loads"], "Joint Load Assignments.csv"),
+            (["Connectivity - Frame", "Connectivity", "Frame Connectivity"], "Connectivity.csv"),
+            (["Joint Coordinates", "Point Coordinates", "Joint Coords"], "Joint Coordinates.csv"),
         ]
 
-        for table_name, file_name in joint_tables:
+        for table_names, file_name in joint_tables:
             fullpath = os.path.abspath(os.path.join(output_dir, file_name))
-            if callback: callback(f"导出: {table_name}")
-            res = self.export_table(table_name, fullpath)
-            if res and os.path.exists(fullpath):
-                size = os.path.getsize(fullpath)
-                if size > 100:
-                    if callback: callback(f"  OK: {file_name} ({size} bytes)")
-            else:
-                if callback: callback(f"  跳过: {table_name} 不可用")
+            if callback: callback(f"导出: {table_names[0]}")
+
+            exported = False
+            for table_name in table_names:
+                res = self.export_table(table_name, fullpath, timeout=60)
+                if res and os.path.exists(fullpath):
+                    size = os.path.getsize(fullpath)
+                    if size > 100:
+                        if callback: callback(f"  OK: {file_name} ({size} bytes)")
+                        exported = True
+                        break
+
+            if not exported:
+                if callback: callback(f"  跳过: {table_names[0]} 不可用或超时")
 
         # Step 8: 导出核心表格
-        target_tables = {
-            "Groups 2 - Assignments": "Group Assignments.csv",
-            "Frame Section Assignments": "Frame Section Assignments.csv",
-            "Joint Reactions": "Joint Reactions.csv",
-            "Element Forces - Frames": "Element Forces - Frames.csv"
-        }
+        target_tables = [
+            (["Groups 2 - Assignments", "Group Assignments", "Groups - Assignments"], "Group Assignments.csv"),
+            (["Frame Section Assignments", "Frame Section Prop Assignments"], "Frame Section Assignments.csv"),
+            (["Joint Reactions"], "Joint Reactions.csv"),
+            (["Element Forces - Frames", "Frame Forces", "Element Forces - Frame"], "Element Forces - Frames.csv"),
+        ]
 
         success = True
-        for tk, filename in target_tables.items():
+        for table_names, filename in target_tables:
             fullpath = os.path.abspath(os.path.join(output_dir, filename))
-            if callback: callback(f"导出: {tk}")
-            res = self.export_table(tk, fullpath)
-            if not res:
-                if callback: callback(f"  WARNING: {tk} 导出失败")
+            if callback: callback(f"导出: {table_names[0]}")
+
+            exported = False
+            for table_name in table_names:
+                res = self.export_table(table_name, fullpath, timeout=120)
+                if res:
+                    if os.path.exists(fullpath):
+                        size = os.path.getsize(fullpath)
+                        if callback: callback(f"  OK: {filename} ({size} bytes)")
+                        exported = True
+                        break
+
+            if not exported:
+                if callback: callback(f"  WARNING: {table_names[0]} 导出失败或超时")
                 success = False
-            else:
-                if os.path.exists(fullpath):
-                    size = os.path.getsize(fullpath)
-                    if callback: callback(f"  OK: {filename} ({size} bytes)")
 
         # Step 9: 清理
         if not keep_open:

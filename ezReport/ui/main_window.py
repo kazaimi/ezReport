@@ -1,13 +1,14 @@
 import sys
 import os
+import json
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                                QHBoxLayout, QTabWidget, QLabel, QLineEdit,
                                QPushButton, QFileDialog, QMessageBox, QGroupBox,
                                QFormLayout, QComboBox, QTextEdit,
                                QProgressBar, QTableWidget, QTableWidgetItem,
                                QHeaderView, QStyledItemDelegate, QStyleOptionViewItem,
-                               QScrollArea, QCheckBox, QStackedWidget)
-from PySide6.QtCore import Qt, QThread, Signal, QDate
+                               QScrollArea, QCheckBox, QStackedWidget, QDialog)
+from PySide6.QtCore import Qt, QThread, Signal, QDate, QTimer
 from PySide6.QtGui import QFont
 from typing import Optional, List
 
@@ -28,6 +29,59 @@ from ezReport.ui.data_viewer_tab import ForcesDataViewer
 class NodeForceTableDelegate(QStyledItemDelegate):
     def __init__(self, parent=None):
         super().__init__(parent)
+
+
+class ExportProgressDialog(QDialog):
+    """导出进度对话框"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("导出进度")
+        self.setMinimumWidth(500)
+        self.setMinimumHeight(300)
+        self.setWindowFlags(self.windowFlags() & ~Qt.WindowCloseButtonHint)  # 禁用关闭按钮
+
+        layout = QVBoxLayout(self)
+
+        # 标题
+        self.title_label = QLabel("正在从 SAP2000 导出数据...")
+        self.title_label.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
+        layout.addWidget(self.title_label)
+
+        # 进度条
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)  # 不确定进度模式
+        self.progress_bar.setTextVisible(True)
+        layout.addWidget(self.progress_bar)
+
+        # 详细信息文本框
+        self.detail_text = QTextEdit()
+        self.detail_text.setReadOnly(True)
+        self.detail_text.setMaximumHeight(150)
+        self.detail_text.setStyleSheet("background-color: #f5f5f5; font-family: Consolas, monospace;")
+        layout.addWidget(self.detail_text)
+
+        # 提示信息
+        self.hint_label = QLabel("提示: 大型模型导出可能需要几分钟，请耐心等待...")
+        self.hint_label.setStyleSheet("color: #666; font-style: italic;")
+        layout.addWidget(self.hint_label)
+
+    def update_progress(self, msg: str):
+        """更新进度信息"""
+        self.detail_text.append(msg)
+        scrollbar = self.detail_text.verticalScrollBar()
+        scrollbar.setValue(scrollbar.maximum())
+
+    def set_title(self, title: str):
+        """设置标题"""
+        self.title_label.setText(title)
+
+    def set_indeterminate(self, indeterminate: bool):
+        """设置是否为不确定进度模式"""
+        if indeterminate:
+            self.progress_bar.setRange(0, 0)
+        else:
+            self.progress_bar.setRange(0, 100)
 
 
 class QuickVerificationPanel(QWidget):
@@ -184,33 +238,104 @@ class QuickVerificationPanel(QWidget):
 
 
 class FileExportWorker(QThread):
-    """后台线程：从模型文件直接导出数据"""
+    """后台线程：通过 subprocess 调用独立脚本导出数据（避免 COM 线程冲突）"""
     progress_msg = Signal(str)
-    finished_success = Signal()
+    finished_success = Signal(list)  # 导出的文件列表
     finished_error = Signal(str)
 
     def __init__(self, model_path, output_dir):
         super().__init__()
         self.model_path = model_path
         self.output_dir = output_dir
+        self.exported_files = []
+        self.error_info = None
+        self.success = False
 
     def run(self):
+        import subprocess
+
+        print("[Worker] run() started")
+
+        # 获取脚本路径
+        script_path = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "core", "sap2000_export_worker.py"
+        )
+
+        process = None
         try:
-            from ezReport.core.sap2000_exporter import SAP2000AutomatedExporter
-            exporter = SAP2000AutomatedExporter()
-            success = exporter.export_from_model_file(
-                self.model_path,
-                self.output_dir,
-                callback=self.progress_msg.emit,
-                keep_open=False
+            # 启动子进程运行独立脚本
+            process = subprocess.Popen(
+                [sys.executable, "-u", script_path, self.model_path, self.output_dir],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1
             )
-            if success:
-                self.finished_success.emit()
+
+            print("[Worker] Subprocess started")
+
+            # 实时读取并处理输出
+            while True:
+                line = process.stdout.readline()
+                if not line:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+
+                try:
+                    data = json.loads(line)
+                    msg_type = data.get("type")
+
+                    if msg_type == "progress":
+                        self.progress_msg.emit(data.get("msg", ""))
+                    elif msg_type == "error":
+                        self.error_info = data.get("msg", "")
+                        print(f"[Worker] Got error: {self.error_info}")
+                    elif msg_type == "success":
+                        self.exported_files = data.get("files", [])
+                        print(f"[Worker] Got success with files: {self.exported_files}")
+                except json.JSONDecodeError:
+                    self.progress_msg.emit(line)
+
+            print("[Worker] Finished reading output")
+
+            # 等待进程结束
+            return_code = process.wait()
+            print(f"[Worker] Process finished with return_code={return_code}")
+            print(f"[Worker] exported_files={self.exported_files}")
+            print(f"[Worker] error_info={self.error_info}")
+
+            # 设置结果 - 如果收到了 success 消息并且有文件，就认为成功
+            if self.exported_files and not self.error_info:
+                self.success = True
+                print("[Worker] Set success=True (has files, no error)")
+            elif not self.error_info and return_code == 0:
+                self.success = True
+                print("[Worker] Set success=True (no error, return_code=0)")
             else:
-                self.finished_error.emit("导出过程中遇到错误，请查看状态栏信息。")
+                print(f"[Worker] success remains False")
+
         except Exception as e:
-            import traceback
-            self.finished_error.emit(f"{str(e)}\n\n{traceback.format_exc()}")
+            self.error_info = f"启动导出脚本失败:\n\n{str(e)}"
+            print(f"[Worker] Exception: {e}")
+        finally:
+            if process:
+                try:
+                    process.stdout.close()
+                    process.stderr.close()
+                except:
+                    pass
+
+            # 发送信号
+            print(f"[Worker] Sending signal: success={self.success}, files={len(self.exported_files)} files")
+            if self.success:
+                self.finished_success.emit(self.exported_files)
+                print("[Worker] finished_success signal emitted")
+            else:
+                self.finished_error.emit(self.error_info or "导出失败")
+                print("[Worker] finished_error signal emitted")
 
 
 class ExtractionWorker(QThread):
@@ -333,6 +458,8 @@ class ExtractionWorker(QThread):
         except Exception as e:
             import traceback
             self.finished_error.emit(f"{str(e)}\n{traceback.format_exc()}")
+        finally:
+            self.quit()
 
 
 class AutoExportWorker(QThread):
@@ -351,7 +478,7 @@ class AutoExportWorker(QThread):
         if os.path.exists(sqlite_file):
             try: os.remove(sqlite_file)
             except Exception as e: print("清理旧缓存失败:", e)
-            
+
         exporter = SAP2000AutomatedExporter()
         try:
             success = exporter.auto_dump_all_caches(self.output_dir, callback=self.progress_msg.emit)
@@ -361,6 +488,9 @@ class AutoExportWorker(QThread):
                 self.finished_error.emit("导出过程中遇到错误，请检查模型状态。")
         except Exception as e:
             self.finished_error.emit(str(e))
+        finally:
+            self.quit()
+
 
 class DBLoaderWorker(QThread):
     """异步处理耗时的 CSV 到 SQLite 的加载与编译防卡死"""
@@ -381,6 +511,8 @@ class DBLoaderWorker(QThread):
                 self.finished_error.emit("内部报错：构建高速读取结构失败！")
         except Exception as e:
             self.finished_error.emit(str(e))
+        finally:
+            self.quit()
 
 
 class MainWindow(QMainWindow):
@@ -785,13 +917,18 @@ class MainWindow(QMainWindow):
         self.sap_export_path_edit.setText(output_dir)
         self.project_info.sap2000_export_path = output_dir
 
+        # 禁用按钮
         self.attach_export_btn.setEnabled(False)
         self.attach_export_btn.setText("正在导出...")
-        self.statusBar().showMessage("正在附加到 SAP2000 并导出数据，请稍候...")
+
+        # 创建进度对话框
+        self.export_progress_dialog = ExportProgressDialog(self)
+        self.export_progress_dialog.set_title("正在从 SAP2000 导出数据...")
+        self.export_progress_dialog.show()
 
         # 使用后台线程
         self.quick_export_worker = AutoExportWorker(output_dir)
-        self.quick_export_worker.progress_msg.connect(lambda msg: self.statusBar().showMessage(msg))
+        self.quick_export_worker.progress_msg.connect(self._on_export_progress)
         self.quick_export_worker.finished_success.connect(self._on_quick_export_success)
         self.quick_export_worker.finished_error.connect(self._on_quick_export_error)
         self.quick_export_worker.start()
@@ -830,46 +967,128 @@ class MainWindow(QMainWindow):
         self.sap_export_path_edit.setText(output_dir)
         self.project_info.sap2000_export_path = output_dir
 
+        # 禁用按钮
         self.file_export_btn.setEnabled(False)
         self.file_export_btn.setText("正在导出...")
-        self.statusBar().showMessage(f"正在从模型文件导出数据: {os.path.basename(model_path)}")
+
+        # 创建进度对话框
+        self.export_progress_dialog = ExportProgressDialog(self)
+        self.export_progress_dialog.show()
 
         # 使用后台线程
         self.file_export_worker = FileExportWorker(model_path, output_dir)
-        self.file_export_worker.progress_msg.connect(lambda msg: self.statusBar().showMessage(msg))
+        self.file_export_worker.progress_msg.connect(self._on_export_progress)
         self.file_export_worker.finished_success.connect(self._on_file_export_success)
         self.file_export_worker.finished_error.connect(self._on_file_export_error)
+        # 线程结束时也检查结果
+        self.file_export_worker.finished.connect(self._on_worker_finished)
         self.file_export_worker.start()
 
-    def _on_file_export_success(self):
+    def _on_worker_finished(self):
+        """线程结束时的回调"""
+        print("=== Worker thread finished ===")
+        # 使用 QTimer 确保在主线程中执行
+        QTimer.singleShot(100, self._check_worker_result)
+
+    def _check_worker_result(self):
+        """检查 Worker 结果并处理"""
+        print("=== Checking worker result ===")
+        if hasattr(self, 'file_export_worker') and self.file_export_worker:
+            worker = self.file_export_worker
+            print(f"Worker success: {worker.success}, files: {worker.exported_files}")
+
+            # 如果按钮还没恢复，说明信号没有触发
+            if not self.file_export_btn.isEnabled():
+                print("=== Button not restored, manually handling result ===")
+                if worker.success:
+                    self._on_file_export_success(worker.exported_files)
+                else:
+                    self._on_file_export_error(worker.error_info or "导出失败")
+
+    def _on_export_progress(self, msg: str):
+        """更新导出进度"""
+        if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
+            self.export_progress_dialog.update_progress(msg)
+        self.statusBar().showMessage(msg)
+
+    def _on_file_export_success(self, exported_files):
         """从模型文件导出成功"""
-        self.file_export_btn.setEnabled(True)
-        self.file_export_btn.setText("🚀 从模型文件直接导出数据")
-        output_dir = self.sap_export_path_edit.text()
-        QMessageBox.information(self, "导出成功",
-            f"数据已成功导出到:\n{output_dir}\n\n"
-            f"包含文件:\n"
-            f"• Group Assignments.csv\n"
-            f"• Frame Section Assignments.csv\n"
-            f"• Element Forces - Frames.csv\n"
-            f"• Joint Reactions.csv\n"
-            f"• Joint Load Assignments.csv (节点荷载)\n"
-            f"• Connectivity.csv (Frame端点关系)\n"
-            f"• Joint Coordinates.csv (节点坐标)\n\n"
-            f"点击\"扫描解析 CSV 文件夹\"加载数据。")
-        self.statusBar().showMessage("数据导出完成！")
+        print("=== _on_file_export_success CALLED ===")
+        try:
+            # 关闭进度对话框
+            if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
+                print("Closing progress dialog...")
+                self.export_progress_dialog.close()
+                self.export_progress_dialog = None
+                print("Progress dialog closed")
+
+            # 恢复按钮
+            print("Restoring button...")
+            self.file_export_btn.setEnabled(True)
+            self.file_export_btn.setText("🚀 从模型文件直接导出数据")
+            print("Button restored")
+
+            output_dir = self.sap_export_path_edit.text()
+            files_info = "\n".join([f"• {f}" for f in exported_files]) if exported_files else "数据文件已生成"
+
+            print("Showing success message box...")
+            QMessageBox.information(self, "导出成功",
+                f"数据已成功导出到:\n{output_dir}\n\n"
+                f"导出文件:\n{files_info}\n\n"
+                f"点击\"扫描解析 CSV 文件夹\"加载数据。")
+            print("Message box closed")
+            self.statusBar().showMessage("数据导出完成！")
+
+        except Exception as e:
+            print(f"=== EXCEPTION in _on_file_export_success: {e} ===")
+            import traceback
+            traceback.print_exc()
+            # 即使出错也要恢复按钮
+            self.file_export_btn.setEnabled(True)
+            self.file_export_btn.setText("🚀 从模型文件直接导出数据")
 
     def _on_file_export_error(self, err_msg):
         """从模型文件导出失败"""
+        print("=== _on_file_export_error CALLED ===")
+        try:
+            # 关闭进度对话框
+            if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
+                self.export_progress_dialog.close()
+                self.export_progress_dialog = None
+
+            # 恢复按钮
+            self.file_export_btn.setEnabled(True)
+            self.file_export_btn.setText("🚀 从模型文件直接导出数据")
+
+            QMessageBox.warning(self, "导出失败", f"导出数据失败:\n\n{err_msg}")
+            self.statusBar().showMessage("导出失败")
+
+        except Exception as e:
+            print(f"=== EXCEPTION in _on_file_export_error: {e} ===")
+            self.file_export_btn.setEnabled(True)
+            self.file_export_btn.setText("🚀 从模型文件直接导出数据")
+
+        # 关闭进度对话框
+        if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
+            self.export_progress_dialog.close()
+            self.export_progress_dialog = None
+
+        # 恢复按钮
         self.file_export_btn.setEnabled(True)
         self.file_export_btn.setText("🚀 从模型文件直接导出数据")
+
         QMessageBox.warning(self, "导出失败", f"导出数据失败:\n\n{err_msg}")
         self.statusBar().showMessage("导出失败")
 
     def _on_quick_export_success(self):
         """快速导出成功"""
-        self.quick_export_btn.setEnabled(True)
-        self.quick_export_btn.setText("📤 附加到当前 SAP2000 并导出")
+        # 关闭进度对话框
+        if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
+            self.export_progress_dialog.close()
+            self.export_progress_dialog = None
+
+        self.attach_export_btn.setEnabled(True)
+        self.attach_export_btn.setText("📤 附加到当前 SAP2000 并导出")
         output_dir = self.sap_export_path_edit.text()
         QMessageBox.information(self, "导出成功",
             f"数据已成功导出到:\n{output_dir}\n\n"
@@ -886,8 +1105,13 @@ class MainWindow(QMainWindow):
 
     def _on_quick_export_error(self, err_msg):
         """快速导出失败"""
-        self.quick_export_btn.setEnabled(True)
-        self.quick_export_btn.setText("🚀 一键导出当前 SAP2000 模型数据")
+        # 关闭进度对话框
+        if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
+            self.export_progress_dialog.close()
+            self.export_progress_dialog = None
+
+        self.attach_export_btn.setEnabled(True)
+        self.attach_export_btn.setText("📤 附加到当前 SAP2000 并导出")
         QMessageBox.warning(self, "导出失败",
             f"无法导出数据。\n\n"
             f"请确保:\n"
@@ -955,7 +1179,6 @@ class MainWindow(QMainWindow):
 
     def _on_db_load_error(self, err_msg):
         self.sap_load_db_btn.setEnabled(True)
-        self.sap_auto_export_btn.setEnabled(True)
         self.get_group_forces_btn.setEnabled(False)
         self.sap_status_label.setText("转录失败")
         QMessageBox.warning(self, "预读失败", f"内部流转换引擎卡死：\n{err_msg}\n请确认目录中确实存放了 SAP2000 导出的核心文件。")

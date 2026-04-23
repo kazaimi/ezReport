@@ -346,10 +346,74 @@ class SAP2000Interface:
             print(f"Error getting model info: {e}")
         return info
 
+    def get_version(self) -> Optional[str]:
+        """获取 SAP2000 版本信息"""
+        try:
+            ret, prog, ver = self.sap_model.GetVersion()
+            return f"{prog} {ver}"
+        except Exception as e:
+            print(f"Error getting version: {e}")
+            return None
+
+    def export_table(self, table_key: str, filepath: str, timeout: int = 120) -> bool:
+        """导出表格到 CSV 文件
+
+        Args:
+            table_key: 表格名称
+            filepath: 输出文件路径
+            timeout: 超时时间（秒），默认120秒（仅用于日志提示，实际无法强制中断COM调用）
+
+        Returns:
+            bool: 是否成功
+        """
+        if not self.is_connected or not self.sap_model:
+            print(f"导出 {table_key} 失败: SAP2000 未连接")
+            return False
+
+        import os
+        import time
+
+        # 删除旧文件（如果存在）
+        if os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except:
+                pass
+
+        try:
+            print(f"开始导出 {table_key}...")
+            tables = self.sap_model.DatabaseTables
+
+            # GetTableForDisplayCSVFile(TableKey, FieldKeyList, GroupName, TableVersion, FileName)
+            ret = tables.GetTableForDisplayCSVFile(table_key, [], 'ALL', 0, filepath)
+            print(f"导出 {table_key} 返回: {ret}")
+
+            if isinstance(ret, (list, tuple)) and len(ret) > 0:
+                success = ret[-1] == 0
+            else:
+                success = True
+
+            # 验证文件是否生成
+            if success and os.path.exists(filepath):
+                size = os.path.getsize(filepath)
+                print(f"导出 {table_key} 成功: {size} bytes")
+                return True
+
+            return success
+
+        except Exception as e:
+            print(f"导出 {table_key} 失败: {e}")
+            return False
+
     def disconnect(self):
+        """断开 SAP2000 连接"""
         if self.sap_app:
             try:
-                self.sap_app.Exit()
-            except Exception as e:
-                print(f"Error disconnecting SAP2000: {e}")
+                # ApplicationExit(False) 表示不保存，直接退出
+                # 这样可以避免 SAP2000 弹出"是否保存"对话框导致卡住
+                self.sap_app.ApplicationExit(False)
+            except:
+                pass
         self.is_connected = False
+        self.sap_model = None
+        self.sap_app = None
