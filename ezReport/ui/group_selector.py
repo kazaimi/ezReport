@@ -9,6 +9,10 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QTableWidget,
 from PySide6.QtCore import Qt, QThread, Signal
 from typing import List, Dict, Tuple
 
+from ezReport.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 
 class GroupSelector(QWidget):
     """Group 选择器"""
@@ -482,7 +486,7 @@ class CoordinateFilterWidget(QWidget):
 
     def _on_enable_changed(self, state):
         enabled = state == Qt.Checked.value  # 使用 .value 来比较整数值
-        print(f"_on_enable_changed called: state={state}, enabled={enabled}")  # 调试输出
+        logger.debug(f"_on_enable_changed called: state={state}, enabled={enabled}")
 
         self.radius_edit.setEnabled(enabled)
         self.joint_list_edit.setEnabled(enabled)

@@ -17,7 +17,10 @@ from ezReport.models.data_types import FrameForce, NodeForce
 from ezReport.core.sap2000_exporter import SAP2000AutomatedExporter
 from ezReport.core.mathcad_interface import MathcadInterface
 from ezReport.core.sap2000_group_extractor import SAP2000GroupExtractor, GroupSelection
+from ezReport.core.logging_config import get_logger
 from ezReport.models.project_info import ProjectInfo
+
+logger = get_logger(__name__)
 from ezReport.models.mathcad_variable_manager import variable_manager
 from ezReport.ui.group_selector import (GroupSelector, ElementTypeSelector,
                                         SectionSelector, ExtractionProgressWidget,
@@ -101,7 +104,7 @@ class FileExportWorker(QThread):
     def run(self):
         import subprocess
 
-        print("[Worker] run() started")
+        logger.debug("[Worker] run() started")
 
         frozen = getattr(sys, 'frozen', False)
 
@@ -117,6 +120,8 @@ class FileExportWorker(QThread):
     def _run_subprocess(self):
         """开发模式下通过 subprocess 启动独立脚本"""
         import subprocess
+        import threading
+        import queue
 
         script_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
@@ -124,6 +129,9 @@ class FileExportWorker(QThread):
         )
 
         process = None
+        kill_timer = None
+        PROCESS_TIMEOUT = 600  # 子进程总体超时 10 分钟
+
         try:
             process = subprocess.Popen(
                 [sys.executable, "-u", script_path, self.model_path, self.output_dir],
@@ -133,11 +141,43 @@ class FileExportWorker(QThread):
                 bufsize=1
             )
 
-            print("[Worker] Subprocess started")
+            logger.debug("[Worker] Subprocess started")
+
+            # 超时强制杀死子进程，防止 COM 调用卡死导致永久挂起
+            def _kill_process():
+                if process.poll() is None:
+                    logger.error("[Worker] Subprocess timed out, killing...")
+                    try:
+                        process.kill()
+                    except:
+                        pass
+
+            kill_timer = threading.Timer(PROCESS_TIMEOUT, _kill_process)
+            kill_timer.start()
+
+            # 用独立线程读取 stdout，防止 readline 阻塞主逻辑
+            line_queue = queue.Queue()
+
+            def _read_stdout():
+                try:
+                    for line in iter(process.stdout.readline, ''):
+                        line_queue.put(line)
+                finally:
+                    line_queue.put(None)  # 哨兵，表示读取结束
+
+            reader_thread = threading.Thread(target=_read_stdout, daemon=True)
+            reader_thread.start()
 
             while True:
-                line = process.stdout.readline()
-                if not line:
+                try:
+                    line = line_queue.get(timeout=1)
+                except queue.Empty:
+                    # 定期检查进程是否还活着
+                    if process.poll() is not None:
+                        break
+                    continue
+
+                if line is None:
                     break
                 line = line.strip()
                 if not line:
@@ -149,15 +189,26 @@ class FileExportWorker(QThread):
                 except json.JSONDecodeError:
                     self.progress_msg.emit(line)
 
-            print("[Worker] Finished reading output")
-            return_code = process.wait()
+            logger.debug("[Worker] Finished reading output")
+            return_code = process.wait(timeout=10)
             self._finalize_result(return_code)
 
+        except subprocess.TimeoutExpired:
+            logger.error("[Worker] Process wait timed out")
+            self.error_info = "导出进程响应超时，已强制终止"
         except Exception as e:
             self.error_info = f"启动导出脚本失败:\n\n{str(e)}"
-            print(f"[Worker] Exception: {e}")
+            logger.debug("[Worker] Exception: %s", e)
         finally:
+            if kill_timer:
+                kill_timer.cancel()
             if process:
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
+                except:
+                    pass
                 try:
                     process.stdout.close()
                     process.stderr.close()
@@ -171,9 +222,10 @@ class FileExportWorker(QThread):
         通过队列实现实时进度：在子线程中运行导出逻辑，将输出行逐条放入队列，
         主线程读取队列并发射进度信号。
         """
-        print("[Worker] Running export in-process (PyInstaller mode)")
+        logger.debug("[Worker] Running export in-process (PyInstaller mode)")
         import threading
         import queue
+        import time
         import logging
 
         # 将异常同时写入日志文件，方便打包后排查
@@ -244,9 +296,24 @@ class FileExportWorker(QThread):
         export_thread = threading.Thread(target=run_export, daemon=True)
         export_thread.start()
 
+        export_start = time.time()
+        PROCESS_TIMEOUT = 600  # 10分钟总超时
+
         # 从队列读取并实时发射信号
         while True:
-            line = output_queue.get()
+            try:
+                line = output_queue.get(timeout=2)
+            except queue.Empty:
+                # 超时检查：线程是否还活着
+                if not export_thread.is_alive():
+                    break
+                # 总体超时检查
+                if time.time() - export_start > PROCESS_TIMEOUT:
+                    self.error_info = "导出超时（超过10分钟），请检查 SAP2000 是否响应正常"
+                    logger.error("[Worker] In-process export timed out")
+                    break
+                continue
+
             if line is None:
                 break
             line = line.strip()
@@ -262,14 +329,14 @@ class FileExportWorker(QThread):
 
         if export_error[0]:
             self.error_info = f"导出过程出错:\n\n{export_error[0]}"
-            print(f"[Worker] Exception: {export_error[0]}")
+            logger.debug("[Worker] Exception: %s", export_error[0])
 
         if not self.error_info and self.exported_files:
             self.success = True
-            print("[Worker] In-process export succeeded")
+            logger.debug("[Worker] In-process export succeeded")
         elif not self.error_info:
             self.error_info = "导出失败（未知错误）"
-            print("[Worker] In-process export failed: no files exported")
+            logger.debug("[Worker] In-process export failed: no files exported")
 
         self._emit_signals()
 
@@ -280,35 +347,35 @@ class FileExportWorker(QThread):
             self.progress_msg.emit(data.get("msg", ""))
         elif msg_type == "error":
             self.error_info = data.get("msg", "")
-            print(f"[Worker] Got error: {self.error_info}")
+            logger.debug("[Worker] Got error: %s", self.error_info)
         elif msg_type == "success":
             self.exported_files = data.get("files", [])
-            print(f"[Worker] Got success with files: {self.exported_files}")
+            logger.debug("[Worker] Got success with files: %s", self.exported_files)
 
     def _finalize_result(self, return_code):
         """根据返回码和已收到的消息设置最终结果"""
-        print(f"[Worker] Process finished with return_code={return_code}")
-        print(f"[Worker] exported_files={self.exported_files}")
-        print(f"[Worker] error_info={self.error_info}")
+        logger.debug("[Worker] Process finished with return_code=%s", return_code)
+        logger.debug("[Worker] exported_files=%s", self.exported_files)
+        logger.debug("[Worker] error_info=%s", self.error_info)
 
         if self.exported_files and not self.error_info:
             self.success = True
-            print("[Worker] Set success=True (has files, no error)")
+            logger.debug("[Worker] Set success=True (has files, no error)")
         elif not self.error_info and return_code == 0:
             self.success = True
-            print("[Worker] Set success=True (no error, return_code=0)")
+            logger.debug("[Worker] Set success=True (no error, return_code=0)")
         else:
-            print(f"[Worker] success remains False")
+            logger.debug("[Worker] success remains False")
 
     def _emit_signals(self):
         """发送最终信号"""
-        print(f"[Worker] Sending signal: success={self.success}, files={len(self.exported_files)} files")
+        logger.debug("[Worker] Sending signal: success=%s, files=%s files", self.success, len(self.exported_files))
         if self.success:
             self.finished_success.emit(self.exported_files)
-            print("[Worker] finished_success signal emitted")
+            logger.debug("[Worker] finished_success signal emitted")
         else:
             self.finished_error.emit(self.error_info or "导出失败")
-            print("[Worker] finished_error signal emitted")
+            logger.debug("[Worker] finished_error signal emitted")
 
 
 class ExtractionWorker(QThread):
@@ -333,24 +400,24 @@ class ExtractionWorker(QThread):
 
             # 如果启用了节点筛选
             filtered_joints = None
-            print(f"coord_filter: {self.coord_filter}")  # 调试输出
+            logger.debug("coord_filter: %s", self.coord_filter)
 
             if self.coord_filter:
                 mode = self.coord_filter.get('mode', 'coord')
-                print(f"筛选模式: {mode}")  # 调试输出
+                logger.debug("筛选模式: %s", mode)
 
                 if mode == 'joints':
                     # 直接使用节点编号列表
                     filtered_joints = self.coord_filter.get('joints', [])
                     self.progress_changed.emit(0, total_groups, f"使用节点编号: {len(filtered_joints)} 个")
-                    print(f"使用节点编号: {filtered_joints}")  # 调试输出
+                    logger.debug("使用节点编号: %s", filtered_joints)
 
                 elif mode == 'multi_points':
                     # 多点坐标筛选模式
                     points = self.coord_filter.get('points', [])
                     tolerance = self.coord_filter.get('tolerance', 0.1)
                     self.progress_changed.emit(0, total_groups, f"正在筛选 {len(points)} 个坐标点的节点...")
-                    print(f"多点筛选: {points}, 容差: {tolerance}")  # 调试输出
+                    logger.debug("多点筛选: %s, 容差: %s", points, tolerance)
 
                     # 先获取 Group 中的节点
                     group_joints = set()
@@ -411,7 +478,7 @@ class ExtractionWorker(QThread):
                     # 使用交集作为最终筛选结果
                     filtered_joints = list(intersection_joints)
                     self.progress_changed.emit(0, total_groups, f"找到 {len(filtered_joints)} 个节点 (与Group交集)")
-                    print(f"找到节点: {len(filtered_joints)} 个 (坐标筛选 {len(coord_joints)} ∩ Group {len(group_joints)})")
+                    logger.info("找到节点: %s 个 (坐标筛选 %s ∩ Group %s)", len(filtered_joints), len(coord_joints), len(group_joints))
 
                 elif mode == 'single_coord':
                     # 单坐标筛选模式
@@ -419,21 +486,21 @@ class ExtractionWorker(QThread):
                     value = self.coord_filter.get('value')
                     tolerance = self.coord_filter.get('tolerance', 0.1)
                     self.progress_changed.emit(0, total_groups, f"正在筛选 {axis.upper()}={value}±{tolerance} 的节点...")
-                    print(f"单坐标筛选: axis={axis}, value={value}, tolerance={tolerance}")  # 调试输出
+                    logger.debug("单坐标筛选: axis=%s, value=%s, tolerance=%s", axis, value, tolerance)
 
                     filtered_joints = self.extractor.sap.get_joints_by_single_coord(axis, value, tolerance)
                     self.progress_changed.emit(0, total_groups, f"找到 {len(filtered_joints)} 个节点")
-                    print(f"找到节点: {filtered_joints[:10]}...")  # 调试输出
+                    logger.debug("找到节点: %s...", filtered_joints[:10])
 
                 elif mode == 'multi_axis':
                     # 多轴筛选模式
                     conditions = self.coord_filter.get('conditions', [])
                     self.progress_changed.emit(0, total_groups, f"正在按多坐标筛选节点...")
-                    print(f"多轴筛选: {conditions}")  # 调试输出
+                    logger.debug("多轴筛选: %s", conditions)
 
                     filtered_joints = self.extractor.sap.get_joints_by_multi_axis(conditions)
                     self.progress_changed.emit(0, total_groups, f"找到 {len(filtered_joints)} 个节点")
-                    print(f"找到节点: {filtered_joints[:10]}...")  # 调试输出
+                    logger.debug("找到节点: %s...", filtered_joints[:10])
 
                 elif mode == 'coord' and 'targets' in self.coord_filter:
                     # 根据坐标查找最近节点
@@ -441,13 +508,13 @@ class ExtractionWorker(QThread):
                     radius = self.coord_filter.get('radius', 0.1)
 
                     self.progress_changed.emit(0, total_groups, f"正在查找距离目标坐标最近的节点...")
-                    print(f"查找坐标: {targets}, 半径: {radius}")  # 调试输出
+                    logger.debug("查找坐标: %s, 半径: %s", targets, radius)
 
                     filtered_joints = self.extractor.sap.find_nearest_joints_multi(
                         targets, radius, max_count_per_target=10
                     )
                     self.progress_changed.emit(0, total_groups, f"找到 {len(filtered_joints)} 个最近节点")
-                    print(f"找到节点: {filtered_joints}")  # 调试输出
+                    logger.debug("找到节点: %s", filtered_joints)
 
             # 构建 GroupSelection 列表
             from ezReport.core.sap2000_group_extractor import GroupSelection
@@ -493,7 +560,7 @@ class AutoExportWorker(QThread):
         sqlite_file = os.path.join(self.output_dir, "ezReport_fast_cache.sqlite3")
         if os.path.exists(sqlite_file):
             try: os.remove(sqlite_file)
-            except Exception as e: print("清理旧缓存失败:", e)
+            except Exception as e: logger.warning("清理旧缓存失败: %s", e)
 
         exporter = SAP2000AutomatedExporter()
         try:
@@ -740,7 +807,7 @@ class MainWindow(QMainWindow):
         self.element_selector = ElementTypeSelector()
         self.element_selector.selection_changed.connect(self._on_element_selection_changed)
         type_section_layout.addWidget(self.element_selector)
-        
+
         self.section_selector = SectionSelector()
         self.section_selector.selection_changed.connect(self._on_section_selection_changed)
         type_section_layout.addWidget(self.section_selector)
@@ -960,10 +1027,10 @@ class MainWindow(QMainWindow):
         """创建内力审查数据池"""
         self.data_viewer_tab = QWidget()
         layout = QVBoxLayout(self.data_viewer_tab)
-        
+
         self.data_viewer = ForcesDataViewer(self)
         layout.addWidget(self.data_viewer)
-        
+
         self.tab_widget.addTab(self.data_viewer_tab, "数据过滤")
 
     def _browse_sap_model_file(self):
@@ -1055,20 +1122,20 @@ class MainWindow(QMainWindow):
 
     def _on_worker_finished(self):
         """线程结束时的回调"""
-        print("=== Worker thread finished ===")
+        logger.debug("=== Worker thread finished ===")
         # 使用 QTimer 确保在主线程中执行
         QTimer.singleShot(100, self._check_worker_result)
 
     def _check_worker_result(self):
         """检查 Worker 结果并处理"""
-        print("=== Checking worker result ===")
+        logger.debug("=== Checking worker result ===")
         if hasattr(self, 'file_export_worker') and self.file_export_worker:
             worker = self.file_export_worker
-            print(f"Worker success: {worker.success}, files: {worker.exported_files}")
+            logger.debug("Worker success: %s, files: %s", worker.success, worker.exported_files)
 
             # 如果按钮还没恢复，说明信号没有触发
             if not self.file_export_btn.isEnabled():
-                print("=== Button not restored, manually handling result ===")
+                logger.debug("=== Button not restored, manually handling result ===")
                 if worker.success:
                     self._on_file_export_success(worker.exported_files)
                 else:
@@ -1082,34 +1149,34 @@ class MainWindow(QMainWindow):
 
     def _on_file_export_success(self, exported_files):
         """从模型文件导出成功"""
-        print("=== _on_file_export_success CALLED ===")
+        logger.debug("=== _on_file_export_success CALLED ===")
         try:
             # 关闭进度对话框
             if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
-                print("Closing progress dialog...")
+                logger.debug("Closing progress dialog...")
                 self.export_progress_dialog.close()
                 self.export_progress_dialog = None
-                print("Progress dialog closed")
+                logger.debug("Progress dialog closed")
 
             # 恢复按钮
-            print("Restoring button...")
+            logger.debug("Restoring button...")
             self.file_export_btn.setEnabled(True)
             self.file_export_btn.setText("🚀 从模型文件直接导出数据")
-            print("Button restored")
+            logger.debug("Button restored")
 
             output_dir = self.sap_export_path_edit.text()
             files_info = "\n".join([f"• {f}" for f in exported_files]) if exported_files else "数据文件已生成"
 
-            print("Showing success message box...")
+            logger.debug("Showing success message box...")
             QMessageBox.information(self, "导出成功",
                 f"数据已成功导出到:\n{output_dir}\n\n"
                 f"导出文件:\n{files_info}\n\n"
                 f"点击\"扫描解析 CSV 文件夹\"加载数据。")
-            print("Message box closed")
+            logger.debug("Message box closed")
             self.statusBar().showMessage("数据导出完成！")
 
         except Exception as e:
-            print(f"=== EXCEPTION in _on_file_export_success: {e} ===")
+            logger.error("=== EXCEPTION in _on_file_export_success: %s ===", e)
             import traceback
             traceback.print_exc()
             # 即使出错也要恢复按钮
@@ -1118,7 +1185,7 @@ class MainWindow(QMainWindow):
 
     def _on_file_export_error(self, err_msg):
         """从模型文件导出失败"""
-        print("=== _on_file_export_error CALLED ===")
+        logger.debug("=== _on_file_export_error CALLED ===")
         try:
             # 关闭进度对话框
             if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
@@ -1133,7 +1200,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("导出失败")
 
         except Exception as e:
-            print(f"=== EXCEPTION in _on_file_export_error: {e} ===")
+            logger.error("=== EXCEPTION in _on_file_export_error: %s ===", e)
             self.file_export_btn.setEnabled(True)
             self.file_export_btn.setText("🚀 从模型文件直接导出数据")
 
@@ -1161,11 +1228,11 @@ class MainWindow(QMainWindow):
         if os.path.exists(cache_file):
             try:
                 os.remove(cache_file)
-                print(f"已删除旧缓存: {cache_file}")
+                logger.info("已删除旧缓存: %s", cache_file)
             except Exception as e:
-                print(f"删除缓存失败: {e}")
+                logger.warning("删除缓存失败: %s", e)
 
-        print(f"Async loading CSV folder: {model_path}")
+        logger.info("Async loading CSV folder: %s", model_path)
         self.statusBar().showMessage("Starting core transcription...")
         self.sap_load_db_btn.setEnabled(False)
         self.get_group_forces_btn.setEnabled(False)
@@ -1184,21 +1251,21 @@ class MainWindow(QMainWindow):
     def _on_db_load_success(self):
         """当后台 QThread 彻底将 CSV 全部吃完并吐出索引树后的UI交接"""
         self.sap_load_db_btn.setEnabled(True)
-        
+
         try:
             self.group_extractor = SAP2000GroupExtractor(self.sap_db)
             groups = self.group_extractor.get_all_groups()
-            print(f"抓取到 {len(groups)} 个 Group")
+            logger.info("抓取到 %s 个 Group", len(groups))
             self.group_selector.set_groups(groups)
-            
+
             if groups:
                 test_group = groups[0]
                 sections = self.group_extractor.get_sections_in_group(test_group)
                 self.section_selector.set_sections(sections)
-                
+
             cases = self.sap_db.get_all_load_cases()
             self.load_case_selector.set_load_cases(cases)
-            
+
             self.sap_status_label.setText("持久数据库：已载入且就绪")
             self.get_group_forces_btn.setEnabled(True)
             self.statusBar().showMessage(f"转录及索引建成！已映射 {len(groups)} 个分组。秒提速开启。")
@@ -1211,7 +1278,7 @@ class MainWindow(QMainWindow):
         self.get_group_forces_btn.setEnabled(False)
         self.sap_status_label.setText("转录失败")
         QMessageBox.warning(self, "预读失败", f"内部流转换引擎卡死：\n{err_msg}\n请确认目录中确实存放了 SAP2000 导出的核心文件。")
-            
+
         self._update_extract_button_state()
 
     def _extract_node_forces(self):
@@ -1219,22 +1286,22 @@ class MainWindow(QMainWindow):
         if not self.sap_db:
             QMessageBox.warning(self, "错误", "请先载入 SAP2000 数据库。")
             return
-        
+
         self.statusBar().showMessage("正在提取节点力...")
-        
+
         try:
             load_cases = self.load_case_selector.get_selected_cases()
             if not load_cases:
                 QMessageBox.warning(self, "错误", "请在此页选择至少一个提取工况。")
                 return
-            
+
             # 从全局获取所有联合反力 (如果必要可以传入特定点)
             # 或者如果是要拿所有节点的力，我们可以先用 "ALL" 分组获取 Joint 然后取反应
             all_objs = self.sap_db.get_objects_in_group("ALL")
             if not all_objs.get('Joint'):
                 QMessageBox.warning(self, "错误", "模型中没有读取到任何节点。")
                 return
-            
+
             self.node_forces = self.sap_db.get_joint_forces(all_objs['Joint'], load_cases)
             self.statusBar().showMessage(f"已提取 {len(self.node_forces)} 条节点力数据")
         except Exception as e:
@@ -1244,26 +1311,26 @@ class MainWindow(QMainWindow):
     def _on_group_selection_changed(self):
         """Group 选择变化"""
         selected_groups = self.group_selector.get_selected_groups()
-        
+
         if selected_groups and self.sap_db:
             self.group_extractor = SAP2000GroupExtractor(self.sap_db)
-            
+
             if selected_groups:
                 test_group = selected_groups[0]
                 sections = self.group_extractor.get_sections_in_group(test_group)
                 self.section_selector.set_sections(sections)
-        
+
         self._update_extract_button_state()
 
     def _on_element_selection_changed(self):
         """单元类型选择变化"""
         selected_types = self.element_selector.get_selected_types()
-        
+
         if 'Frame' not in selected_types:
             self.section_selector.setEnabled(False)
         else:
             self.section_selector.setEnabled(True)
-        
+
         self._update_extract_button_state()
 
     def _on_section_selection_changed(self):
@@ -1278,7 +1345,7 @@ class MainWindow(QMainWindow):
         """更新提取按钮状态"""
         selected_groups = self.group_selector.get_selected_groups()
         selected_types = self.element_selector.get_selected_types()
-        
+
         if selected_groups and selected_types:
             self.get_group_forces_btn.setEnabled(True)
         else:
@@ -1289,30 +1356,30 @@ class MainWindow(QMainWindow):
         if not self.sap_db:
             QMessageBox.warning(self, "错误", "请先载入 SAP2000 数据库。")
             return
-        
+
         selected_groups = self.group_selector.get_selected_groups()
         load_cases = self.load_case_selector.get_selected_cases()
-        
+
         if not selected_groups:
             QMessageBox.warning(self, "错误", "请选择至少一个 Group。")
             return
-            
+
         if not load_cases:
             QMessageBox.warning(self, "错误", "请选择至少一个提取工况 (Load Case)。")
             return
-        
+
         selected_types = self.element_selector.get_selected_types()
         if not selected_types:
             QMessageBox.warning(self, "错误", "请至少选择一种单元类型。")
             return
-        
+
         selected_sections = []
         if 'Frame' in selected_types:
             selected_sections = self.section_selector.get_selected_sections()
 
         # 获取坐标筛选参数
         coord_filter_params = self.coord_filter.get_filter_params()
-        print(f"坐标筛选参数: {coord_filter_params}")  # 调试输出
+        logger.debug("坐标筛选参数: %s", coord_filter_params)
 
         self.statusBar().showMessage("正在提取 Group 内力...")
         self.progress_widget.set_status("正在提取...")
@@ -1333,17 +1400,17 @@ class MainWindow(QMainWindow):
             )
             self.worker.progress_changed.connect(
                 lambda i, total, msg: (
-                    self.progress_widget.set_progress(i, total), 
+                    self.progress_widget.set_progress(i, total),
                     self.progress_widget.set_status(msg)
                 )
             )
             self.worker.finished_success.connect(self._on_extract_success)
             self.worker.finished_error.connect(self._on_extract_error)
             self.worker.coord_search_result.connect(self._on_coord_search_result)
-            
+
             self.get_group_forces_btn.setEnabled(False)
             self.worker.start()
-            
+
         except Exception as e:
             QMessageBox.warning(self, "错误", f"提取 Group 内力前置准备出错: {str(e)}")
             self.statusBar().showMessage("提取 Group 内力失败")
@@ -1355,7 +1422,7 @@ class MainWindow(QMainWindow):
         self.joint_loads = joint_loads
 
         # 调试信息
-        print(f"提取完成: Frame内力={len(frame_forces)}条, Joint反力={len(joint_reactions)}条, Joint荷载={len(joint_loads)}条")
+        logger.info("提取完成: Frame内力=%s条, Joint反力=%s条, Joint荷载=%s条", len(frame_forces), len(joint_reactions), len(joint_loads))
 
         # 根据选择的类型决定显示哪种数据
         selected_types = self.element_selector.get_selected_types()

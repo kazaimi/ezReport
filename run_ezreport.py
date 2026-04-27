@@ -1,5 +1,8 @@
+import os
 import sys
-sys.path.insert(0, r'c:\Users\Alex.Xu\Documents\trae_projects\ezReport_ver1')
+
+# Add project root to path (directory containing this script)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ezReport.ui.main_window import MainWindow
 from PySide6.QtWidgets import QApplication

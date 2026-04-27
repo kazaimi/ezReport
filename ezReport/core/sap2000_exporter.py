@@ -2,6 +2,11 @@ import comtypes.client
 import os
 import time
 
+from ezReport.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
 class SAP2000AutomatedExporter:
     def __init__(self):
         self.sap_app = None
@@ -15,7 +20,7 @@ class SAP2000AutomatedExporter:
                 helper = comtypes.client.CreateObject('csiAPIv1.Helper')
                 self.sap_app = helper.GetObject("CSI.SAP2000.API.SapObject")
             except Exception as e:
-                print(f"Helper GetObject fallback: {e}")
+                logger.error(f"Helper GetObject fallback: {e}")
                 self.sap_app = comtypes.client.GetActiveObject("CSI.SAP2000.API.SapObject")
 
             if not self.sap_app or not hasattr(self.sap_app, 'SapModel'):
@@ -25,7 +30,7 @@ class SAP2000AutomatedExporter:
             if not self.sap_model: return False
             return True
         except Exception as e:
-            print(f"SAP2000 挂载失败: {e}")
+            logger.error(f"SAP2000 挂载失败: {e}")
             return False
 
     def start_sap2000(self, visible: bool = True) -> bool:
@@ -35,7 +40,7 @@ class SAP2000AutomatedExporter:
                 helper = comtypes.client.CreateObject('csiAPIv1.Helper')
                 self.sap_app = helper.CreateObjectProgID("CSI.SAP2000.API.SapObject")
             except Exception as e:
-                print(f"Helper CreateObject fallback: {e}")
+                logger.error(f"Helper CreateObject fallback: {e}")
                 self.sap_app = comtypes.client.CreateObject("CSI.SAP2000.API.SapObject")
 
             self.sap_app.ApplicationStart(2 if visible else 1, 0)
@@ -46,10 +51,10 @@ class SAP2000AutomatedExporter:
 
             self.sap_model = self.sap_app.SapModel
             self._self_started = True
-            print("SAP2000 启动成功")
+            logger.info("SAP2000 启动成功")
             return True
         except Exception as e:
-            print(f"SAP2000 启动失败: {e}")
+            logger.error(f"SAP2000 启动失败: {e}")
             return False
 
     def open_model(self, filepath: str, callback=None) -> bool:
@@ -60,8 +65,8 @@ class SAP2000AutomatedExporter:
         try:
             filepath = os.path.abspath(filepath)
             path_repr = repr(filepath)
-            print(f"正在打开模型: {filepath}")
-            print(f"即将传入的路径是: {path_repr}")  # 调试：检查路径编码
+            logger.info(f"正在打开模型: {filepath}")
+            logger.info(f"即将传入的路径是: {path_repr}")  # 调试：检查路径编码
 
             # 显示路径信息（通过 callback 和 弹窗）
             if callback: callback(f"路径调试: {path_repr}")
@@ -70,15 +75,15 @@ class SAP2000AutomatedExporter:
             self._last_path_repr = path_repr
 
             if not os.path.exists(filepath):
-                print(f"文件不存在: {filepath}")
+                logger.error(f"文件不存在: {filepath}")
                 return False
 
             ret = self.sap_model.File.OpenFile(filepath)
-            print(f"OpenFile 返回: {ret}")
+            logger.info(f"OpenFile 返回: {ret}")
             time.sleep(3)  # 等待模型加载
             return True
         except Exception as e:
-            print(f"打开模型失败: {e}")
+            logger.error(f"打开模型失败: {e}")
             # 在错误信息中包含路径调试信息
             self._open_error = f"{e}\n\n路径调试信息:\n传入路径: {self._last_path_repr if hasattr(self, '_last_path_repr') else filepath}"
             return False
@@ -102,7 +107,7 @@ class SAP2000AutomatedExporter:
         self.sap_app = None
         self._self_started = False
 
-    def export_table(self, table_key: str, filepath: str, timeout: int = 120) -> bool:
+    def export_table(self, table_key: str, filepath: str, timeout: int = 300) -> bool:
         """下达 API 指令生成 CSV。第三个参数组名为 'ALL' 代表不限组。
 
         Args:
@@ -114,7 +119,7 @@ class SAP2000AutomatedExporter:
             bool: 是否成功
         """
         if not self.sap_model:
-            print(f"导出 {table_key} 失败: SAP2000 未连接")
+            logger.error(f"导出 {table_key} 失败: SAP2000 未连接")
             return False
 
         import threading
@@ -125,14 +130,14 @@ class SAP2000AutomatedExporter:
                 tables = self.sap_model.DatabaseTables
                 # GetTableForDisplayCSVFile(TableKey, FieldKeyList, GroupName, TableVersion, FileName)
                 ret = tables.GetTableForDisplayCSVFile(table_key, [], 'ALL', 0, filepath)
-                print(f"导出 {table_key} 返回状态: {ret}")
+                logger.info(f"导出 {table_key} 返回状态: {ret}")
                 if type(ret) in (list, tuple) and len(ret) > 1:
                     result['success'] = ret[-1] == 0
                 else:
                     result['success'] = True
             except Exception as e:
                 result['error'] = str(e)
-                print(f"导出 {table_key} 遭遇异常: {e}")
+                logger.error(f"导出 {table_key} 遭遇异常: {e}")
             finally:
                 result['done'] = True
 
@@ -142,17 +147,17 @@ class SAP2000AutomatedExporter:
         thread.join(timeout=timeout)
 
         if not result['done']:
-            print(f"导出 {table_key} 超时 ({timeout}秒)")
+            logger.error(f"导出 {table_key} 超时 ({timeout}秒)")
             return False
 
         if result['error']:
-            print(f"导出 {table_key} 失败: {result['error']}")
+            logger.error(f"导出 {table_key} 失败: {result['error']}")
             return False
 
         # 验证文件是否生成
         if result['success'] and os.path.exists(filepath):
             size = os.path.getsize(filepath)
-            print(f"导出 {table_key} 成功: {size} bytes")
+            logger.info(f"导出 {table_key} 成功: {size} bytes")
             return True
 
         return result['success']
@@ -166,12 +171,12 @@ class SAP2000AutomatedExporter:
             if callback: callback("正在选择所有荷载模式...")
             try:
                 ret = self.sap_model.LoadPatterns.GetNameList()
-                print(f"LoadPatterns.GetNameList 返回: {ret}")
+                logger.info(f"LoadPatterns.GetNameList 返回: {ret}")
 
                 if ret and len(ret) >= 2:
                     patterns = ret[1] if isinstance(ret[1], (list, tuple)) else []
                     if patterns:
-                        print(f"找到 {len(patterns)} 个荷载模式: {list(patterns)}")
+                        logger.info(f"找到 {len(patterns)} 个荷载模式: {list(patterns)}")
                         # 尝试设置荷载模式选择
                         try:
                             db_tables.SetLoadPatternsSelectedForDisplay(list(patterns))
@@ -179,37 +184,37 @@ class SAP2000AutomatedExporter:
                             pass
                         if callback: callback(f"已选择 {len(patterns)} 个荷载模式")
             except Exception as e:
-                print(f"选择荷载模式失败: {e}")
+                logger.error(f"选择荷载模式失败: {e}")
 
             # 选择所有荷载工况 (Load Cases)
             if callback: callback("正在选择所有荷载工况...")
             try:
                 ret = self.sap_model.LoadCases.GetNameList()
-                print(f"LoadCases.GetNameList 返回: {ret}")
+                logger.info(f"LoadCases.GetNameList 返回: {ret}")
 
                 if ret and len(ret) >= 2:
                     cases = ret[1] if isinstance(ret[1], (list, tuple)) else []
                     if cases:
-                        print(f"找到 {len(cases)} 个荷载工况: {list(cases)[:5]}...")
+                        logger.info(f"找到 {len(cases)} 个荷载工况: {list(cases)[:5]}...")
                         db_tables.SetLoadCasesSelectedForDisplay(list(cases))
                         if callback: callback(f"已选择 {len(cases)} 个荷载工况")
             except Exception as e:
-                print(f"选择荷载工况失败: {e}")
+                logger.error(f"选择荷载工况失败: {e}")
 
             # 选择所有荷载组合 (Load Combinations)
             if callback: callback("正在选择所有荷载组合...")
             try:
                 ret = self.sap_model.RespCombo.GetNameList()
-                print(f"RespCombo.GetNameList 返回: {ret}")
+                logger.info(f"RespCombo.GetNameList 返回: {ret}")
 
                 if ret and len(ret) >= 2:
                     combos = ret[1] if isinstance(ret[1], (list, tuple)) else []
                     if combos:
-                        print(f"找到 {len(combos)} 个荷载组合: {list(combos)[:5]}...")
+                        logger.info(f"找到 {len(combos)} 个荷载组合: {list(combos)[:5]}...")
                         db_tables.SetLoadCombinationsSelectedForDisplay(list(combos))
                         if callback: callback(f"已选择 {len(combos)} 个荷载组合")
             except Exception as e:
-                print(f"选择荷载组合失败: {e}")
+                logger.error(f"选择荷载组合失败: {e}")
 
             # 应用过滤器
             try:
@@ -224,7 +229,7 @@ class SAP2000AutomatedExporter:
                 pass
 
         except Exception as e:
-            print(f"选择工况/组合时出错: {e}")
+            logger.error(f"选择工况/组合时出错: {e}")
             if callback: callback(f"警告: 选择工况时出错: {e}")
 
     def auto_dump_all_caches(self, output_dir: str, callback=None) -> bool:
@@ -270,7 +275,7 @@ class SAP2000AutomatedExporter:
 
             exported = False
             for table_name in table_names:
-                res = self.export_table(table_name, fullpath, timeout=60)
+                res = self.export_table(table_name, fullpath, timeout=300)
                 if res and os.path.exists(fullpath):
                     size = os.path.getsize(fullpath)
                     if size > 100:  # 确保有实际数据
@@ -288,7 +293,7 @@ class SAP2000AutomatedExporter:
 
             exported = False
             for table_name in table_names:
-                res = self.export_table(table_name, fullpath, timeout=120)
+                res = self.export_table(table_name, fullpath, timeout=300)
                 if res:
                     # 检查文件大小
                     if os.path.exists(fullpath):
@@ -390,7 +395,7 @@ class SAP2000AutomatedExporter:
 
             exported = False
             for table_name in table_names:
-                res = self.export_table(table_name, fullpath, timeout=60)
+                res = self.export_table(table_name, fullpath, timeout=300)
                 if res and os.path.exists(fullpath):
                     size = os.path.getsize(fullpath)
                     if size > 100:
@@ -416,7 +421,7 @@ class SAP2000AutomatedExporter:
 
             exported = False
             for table_name in table_names:
-                res = self.export_table(table_name, fullpath, timeout=120)
+                res = self.export_table(table_name, fullpath, timeout=300)
                 if res:
                     if os.path.exists(fullpath):
                         size = os.path.getsize(fullpath)

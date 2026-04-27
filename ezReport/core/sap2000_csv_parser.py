@@ -4,7 +4,10 @@ import sqlite3
 import glob
 from typing import List, Dict, Tuple, Optional, Callable
 
+from ezReport.core.logging_config import get_logger
 from ezReport.models.data_types import FrameForce, NodeForce
+
+logger = get_logger(__name__)
 
 class SAP2000CSVParser:
     def __init__(self, directory_path: str):
@@ -135,7 +138,7 @@ class SAP2000CSVParser:
             return True
             
         except Exception as e:
-            print(f"流引擎初始化失败: {e}")
+            logger.error(f"流引擎初始化失败: {e}")
             if os.path.exists(self.db_path):
                 try: 
                     if self.conn: self.conn.close()
@@ -207,7 +210,7 @@ class SAP2000CSVParser:
         base_name = os.path.basename(filepath)
         if progress_callback:
             progress_callback(f"正在读取与清洗 {base_name} ...")
-        print(f"正在流式导入提速层: {base_name} -> {table_name}")
+        logger.info(f"正在流式导入提速层: {base_name} -> {table_name}")
         batch_size = 50000
         batch_data = []
         
@@ -421,7 +424,7 @@ class SAP2000CSVParser:
             except UnicodeDecodeError:
                 continue
             except Exception as e:
-                print(f"Error parsing file {filepath}: {e}")
+                logger.error(f"Error parsing file {filepath}: {e}")
                 
     def _insert_batch(self, table_name: str, data: List[list]):
         placeholders = {
@@ -658,14 +661,14 @@ class SAP2000CSVParser:
 
         if count == 0:
             # 如果 JointCoordinates 表为空，尝试从其他来源获取
-            print(f"JointCoordinates 表为空，尝试从其他来源获取节点坐标...")
+            logger.warning(f"JointCoordinates 表为空，尝试从其他来源获取节点坐标...")
             self._populate_joint_coordinates_from_reactions()
 
         # 再次检查
         self.cursor.execute("SELECT COUNT(*) FROM JointCoordinates")
         count = self.cursor.fetchone()[0]
         if count == 0:
-            print(f"无法获取节点坐标数据")
+            logger.warning(f"无法获取节点坐标数据")
             return []
 
         if radius is not None:
@@ -716,7 +719,7 @@ class SAP2000CSVParser:
 
             # 如果有 Connectivity 或类似的表，从中提取
             # 否则我们只能返回节点名称，坐标设为 0
-            print(f"找到 {len(joints)} 个节点，但无坐标数据")
+            logger.warning(f"找到 {len(joints)} 个节点，但无坐标数据")
 
             # 插入到 JointCoordinates 表
             for joint in joints:
@@ -729,7 +732,7 @@ class SAP2000CSVParser:
                     pass
             self.conn.commit()
         except Exception as e:
-            print(f"提取节点坐标失败: {e}")
+            logger.error(f"提取节点坐标失败: {e}")
 
     def find_nearest_joints_multi(self, targets: List[Tuple[float, float, float]],
                                   radius: float = None, max_count_per_target: int = 1) -> List[str]:

@@ -70,24 +70,15 @@ def export_data(model_path: str, output_dir: str):
         error("无法启动 SAP2000，请检查 SAP2000 是否正确安装。")
         return False
     progress("  -> SAP2000 已启动")
-    model_already_open = False
 
     # ========== 步骤2: 打开模型 ==========
     progress(f"【步骤 2/7】打开模型: {os.path.basename(model_path)}")
-
-    # 检查 model_already_open 变量是否存在
-    if 'model_already_open' not in dir():
-        model_already_open = False
-
-    if not model_already_open:
-        progress("  -> 正在加载模型文件...")
-        if not sap.open_file(model_path):
-            error(f"无法打开模型文件: {model_path}\n\n请尝试:\n1. 手动启动 SAP2000\n2. 手动打开该模型\n3. 再次点击导出按钮")
-            sap.disconnect()
-            return False
-        progress("  -> 模型已打开")
-    else:
-        progress("  -> 使用已打开的模型")
+    progress("  -> 正在加载模型文件...")
+    if not sap.open_file(model_path):
+        error(f"无法打开模型文件: {model_path}\n\n请尝试:\n1. 手动启动 SAP2000\n2. 手动打开该模型\n3. 再次点击导出按钮")
+        sap.disconnect()
+        return False
+    progress("  -> 模型已打开")
 
     # ========== 步骤3: 获取模型信息 ==========
     progress("【步骤 3/7】获取模型信息...")
@@ -192,10 +183,11 @@ def export_data(model_path: str, output_dir: str):
 
         # 尝试多个可能的表格名称
         exported = False
+        # 大型表格（内力、反力）可能需要数分钟，设置 5 分钟超时
+        table_timeout = 300
         for table_name in table_names:
             try:
-                # 添加超时参数，每个表格最多等待60秒
-                if sap.export_table(table_name, output_path, timeout=60):
+                if sap.export_table(table_name, output_path, timeout=table_timeout):
                     if os.path.exists(output_path):
                         size = os.path.getsize(output_path)
                         elapsed = time.time() - table_start_time

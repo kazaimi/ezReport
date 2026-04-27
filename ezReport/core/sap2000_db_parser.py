@@ -3,6 +3,10 @@ import win32com.client
 from typing import List, Dict, Tuple, Optional
 from dataclasses import dataclass
 
+from ezReport.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 @dataclass
 class FrameForce:
     frame: str
@@ -44,7 +48,7 @@ class SAP2000DBParser:
             self._load_table_names()
             return True
         except Exception as e:
-            print(f"ACE.OLEDB failed: {e}")
+            logger.warning(f"ACE.OLEDB failed: {e}")
             try:
                 # 尝试旧引擎
                 conn_str = f"Provider=Microsoft.Jet.OLEDB.4.0;Data Source={self.db_path};"
@@ -52,7 +56,7 @@ class SAP2000DBParser:
                 self._load_table_names()
                 return True
             except Exception as e2:
-                print(f"Jet.OLEDB failed: {e2}")
+                logger.warning(f"Jet.OLEDB failed: {e2}")
                 return False
 
     def disconnect(self):
@@ -75,20 +79,25 @@ class SAP2000DBParser:
                 self._table_cache.add(table_name)
                 rs.MoveNext()
             rs.Close()
-            print("Loaded schema tables:", self._table_cache)
+            logger.info(f"Loaded schema tables: {self._table_cache}")
         except Exception as e:
-            print("Failed to load schema:", e)
+            logger.warning("Failed to load schema: %s", e)
+
+    @staticmethod
+    def _escape_sql_string(value: str) -> str:
+        """转义 SQL 字符串中的单引号，防止 SQL 注入"""
+        return value.replace("'", "''")
 
     def _execute_query(self, sql: str) -> List[dict]:
         """执行查询并返回字典列表"""
         if not self.conn:
             return []
-        
+
         try:
             rs = win32com.client.Dispatch('ADODB.Recordset')
             # 3 = adOpenStatic, 1 = adLockReadOnly
             rs.Open(sql, self.conn, 3, 1)
-            
+
             results = []
             if not rs.EOF:
                 # 获取列名
@@ -101,7 +110,7 @@ class SAP2000DBParser:
             rs.Close()
             return results
         except Exception as e:
-            print(f"SQL Execution Failed: {sql}\nError: {e}")
+            logger.error("SQL Execution Failed: %s\nError: %s", sql, e)
             return []
 
     def get_all_groups(self) -> List[str]:
@@ -113,7 +122,7 @@ class SAP2000DBParser:
             # 如果没有，可能大小写不同或者加了引号
             possible = [t for t in self._table_cache if "Group" in t and "Assign" in t]
             if not possible:
-                print("未在数据库中找到含有 Group 信息的表格。")
+                logger.warning("未在数据库中找到含有 Group 信息的表格。")
                 return ["ALL"]
             table_name = possible[0]
 
@@ -145,7 +154,7 @@ class SAP2000DBParser:
         if possible:
             table_name = possible[0]
             
-        sql = f"SELECT Object, ObjectType FROM [{table_name}] WHERE GroupName='{group_name}'"
+        sql = f"SELECT Object, ObjectType FROM [{table_name}] WHERE GroupName='{self._escape_sql_string(group_name)}'"
         rows = self._execute_query(sql)
         for r in rows:
             obj_name = str(r.get('Object', ''))
@@ -164,12 +173,13 @@ class SAP2000DBParser:
         if not objects['Frame']:
             return []
             
-        frames_list = "('" + "','".join(objects['Frame']) + "')"
+        escaped_frames = [self._escape_sql_string(f) for f in objects['Frame']]
+        frames_list = "('" + "','".join(escaped_frames) + "')"
         table_name = "Frame Section Assignments"
         possible = [t for t in self._table_cache if "Frame" in t and "Section" in t]
         if possible:
             table_name = possible[0]
-            
+
         sql = f"SELECT DISTINCT AnalSect FROM [{table_name}] WHERE Frame IN {frames_list}"
         rows = self._execute_query(sql)
         for r in rows:
@@ -182,14 +192,16 @@ class SAP2000DBParser:
         if not frames:
             return []
         
-        frames_list = "('" + "','".join(frames) + "')"
-        lc_list = "('" + "','".join(load_cases) + "')" if load_cases else None
-        
+        escaped_frames = [self._escape_sql_string(f) for f in frames]
+        frames_list = "('" + "','".join(escaped_frames) + "')"
+        escaped_cases = [self._escape_sql_string(c) for c in load_cases] if load_cases else []
+        lc_list = "('" + "','".join(escaped_cases) + "')" if escaped_cases else None
+
         table_name = "Element Forces - Frames"
         possible = [t for t in self._table_cache if "Force" in t and "Frame" in t]
         if possible:
             table_name = possible[0]
-            
+
         sql = f"SELECT Frame, Station, OutputCase, StepType, P, V2, V3, T, M2, M3 FROM [{table_name}] WHERE Frame IN {frames_list}"
         if lc_list:
             sql += f" AND OutputCase IN {lc_list}"
@@ -219,14 +231,16 @@ class SAP2000DBParser:
         if not joints:
             return []
             
-        joints_list = "('" + "','".join(joints) + "')"
-        lc_list = "('" + "','".join(load_cases) + "')" if load_cases else None
-        
+        escaped_joints = [self._escape_sql_string(j) for j in joints]
+        joints_list = "('" + "','".join(escaped_joints) + "')"
+        escaped_cases = [self._escape_sql_string(c) for c in load_cases] if load_cases else []
+        lc_list = "('" + "','".join(escaped_cases) + "')" if escaped_cases else None
+
         table_name = "Joint Reactions"
         possible = [t for t in self._table_cache if "Joint" in t and "Reaction" in t]
         if possible:
             table_name = possible[0]
-            
+
         sql = f"SELECT Joint, OutputCase, StepType, F1, F2, F3, M1, M2, M3 FROM [{table_name}] WHERE Joint IN {joints_list}"
         if lc_list:
             sql += f" AND OutputCase IN {lc_list}"

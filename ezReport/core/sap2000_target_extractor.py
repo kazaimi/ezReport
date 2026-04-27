@@ -8,6 +8,10 @@ from typing import List, Dict, Optional
 from dataclasses import dataclass
 from enum import Enum
 
+from ezReport.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 
 class TargetType(Enum):
     """目标类型"""
@@ -75,7 +79,7 @@ class SAP2000TargetExtractor:
                     if force:
                         forces.append(force)
         except Exception as e:
-            print(f"Error getting node forces: {e}")
+            logger.error(f"Error getting node forces: {e}")
         
         return forces
     
@@ -94,7 +98,7 @@ class SAP2000TargetExtractor:
                     load_case=load_case
                 )
         except Exception as e:
-            print(f"Error getting joint force for {node_label} in {load_case}: {e}")
+            logger.error(f"Error getting joint force for {node_label} in {load_case}: {e}")
         
         return None
     

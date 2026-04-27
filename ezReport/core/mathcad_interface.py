@@ -3,6 +3,10 @@ import MathcadPy
 from typing import List, Dict, Optional, Any
 from pathlib import Path
 
+from ezReport.core.logging_config import get_logger
+
+logger = get_logger(__name__)
+
 
 class MathcadInterface:
     def __init__(self):
@@ -18,7 +22,7 @@ class MathcadInterface:
             self.is_connected = True
             return True
         except Exception as e:
-            print(f"Mathcad connection error: {e}")
+            logger.error(f"Mathcad connection error: {e}")
             return False
 
     def open_worksheet(self, file_path: str) -> bool:
@@ -31,12 +35,12 @@ class MathcadInterface:
                 self.worksheet = self.mathcad_py.open(Path(file_path).as_posix())
                 return True
             except Exception as e:
-                print(f"MathcadPy error: {e}")
+                logger.error(f"MathcadPy error: {e}")
                 # 回退到 win32com
                 self.worksheet = self.mathcad_app.Open(Path(file_path).as_posix())
                 return True
         except Exception as e:
-            print(f"Error opening worksheet: {e}")
+            logger.error(f"Error opening worksheet: {e}")
             return False
 
     def get_inputs(self) -> List[str]:
@@ -50,7 +54,7 @@ class MathcadInterface:
                 inputs = self.worksheet.Inputs
                 return [inp.Alias for inp in inputs]
         except Exception as e:
-            print(f"Error getting inputs: {e}")
+            logger.error(f"Error getting inputs: {e}")
             return []
 
     def get_outputs(self) -> List[str]:
@@ -64,7 +68,7 @@ class MathcadInterface:
                 outputs = self.worksheet.Outputs
                 return [out.Alias for out in outputs]
         except Exception as e:
-            print(f"Error getting outputs: {e}")
+            logger.error(f"Error getting outputs: {e}")
             return []
 
     def set_real_input(self, alias: str, value: float, units: str = "", preserve_worksheet_units: bool = False) -> bool:
@@ -77,7 +81,7 @@ class MathcadInterface:
                 self.worksheet.SetRealInput(alias, value, units)
             return True
         except Exception as e:
-            print(f"Error setting input {alias}: {e}")
+            logger.error(f"Error setting input {alias}: {e}")
             return False
 
     def set_string_input(self, alias: str, value: str) -> bool:
@@ -90,7 +94,7 @@ class MathcadInterface:
                 self.worksheet.SetStringInput(alias, value)
             return True
         except Exception as e:
-            print(f"Error setting string input {alias}: {e}")
+            logger.error(f"Error setting string input {alias}: {e}")
             return False
 
     def set_matrix_input(self, alias: str, values: List[List[float]], units: str = "") -> bool:
@@ -103,7 +107,7 @@ class MathcadInterface:
                 self.worksheet.SetMatrixInput(alias, values, units)
             return True
         except Exception as e:
-            print(f"Error setting matrix input {alias}: {e}")
+            logger.error(f"Error setting matrix input {alias}: {e}")
             return False
 
     def get_real_output(self, alias: str) -> Optional[float]:
@@ -117,7 +121,7 @@ class MathcadInterface:
                 value, units, error = self.worksheet.GetRealOutput(alias)
                 return value if error == 0 else None
         except Exception as e:
-            print(f"Error getting output {alias}: {e}")
+            logger.error(f"Error getting output {alias}: {e}")
             return None
 
     def get_matrix_output(self, alias: str) -> Optional[List[List[float]]]:
@@ -131,7 +135,7 @@ class MathcadInterface:
                 value, units, error = self.worksheet.GetMatrixOutput(alias)
                 return value if error == 0 else None
         except Exception as e:
-            print(f"Error getting matrix output {alias}: {e}")
+            logger.error(f"Error getting matrix output {alias}: {e}")
             return None
 
     def get_string_output(self, alias: str) -> Optional[str]:
@@ -145,7 +149,7 @@ class MathcadInterface:
                 value, error = self.worksheet.GetStringOutput(alias)
                 return value if error == 0 else None
         except Exception as e:
-            print(f"Error getting string output {alias}: {e}")
+            logger.error(f"Error getting string output {alias}: {e}")
             return None
 
     def get_all_regions(self) -> List[Dict]:
@@ -170,7 +174,7 @@ class MathcadInterface:
                     regions.append(region_info)
             return regions
         except Exception as e:
-            print(f"Error getting regions: {e}")
+            logger.error(f"Error getting regions: {e}")
             return []
 
     def get_text_region(self, index: int) -> Optional[str]:
@@ -184,7 +188,7 @@ class MathcadInterface:
                 text = self.worksheet.GetTextRegion(index)
                 return text
         except Exception as e:
-            print(f"Error getting text region {index}: {e}")
+            logger.error(f"Error getting text region {index}: {e}")
             return None
 
     def set_text_region(self, index: int, text: str) -> bool:
@@ -198,7 +202,7 @@ class MathcadInterface:
                 self.worksheet.SetTextRegion(index, text)
                 return True
         except Exception as e:
-            print(f"Error setting text region {index}: {e}")
+            logger.error(f"Error setting text region {index}: {e}")
             return False
 
     def find_text_region_by_content(self, search_text: str) -> Optional[int]:
@@ -220,7 +224,7 @@ class MathcadInterface:
                 return self.set_text_region(index, new_content)
             return False
         except Exception as e:
-            print(f"Error replacing text in region {index}: {e}")
+            logger.error(f"Error replacing text in region {index}: {e}")
             return False
 
     def calculate(self) -> bool:
@@ -234,7 +238,7 @@ class MathcadInterface:
                 self.worksheet.Calculate()
             return True
         except Exception as e:
-            print(f"Error calculating worksheet: {e}")
+            logger.error(f"Error calculating worksheet: {e}")
             return False
 
     def save(self) -> bool:
@@ -248,7 +252,7 @@ class MathcadInterface:
                 self.worksheet.Save()
             return True
         except Exception as e:
-            print(f"Error saving worksheet: {e}")
+            logger.error(f"Error saving worksheet: {e}")
             return False
 
     def save_as(self, file_path: str, format_type: str = "mcdx") -> bool:
@@ -262,7 +266,7 @@ class MathcadInterface:
                 self.worksheet.SaveAs(Path(file_path).as_posix(), format_type)
             return True
         except Exception as e:
-            print(f"Error saving worksheet as: {e}")
+            logger.error(f"Error saving worksheet as: {e}")
             return False
 
     def save_as_pdf(self, file_path: str) -> bool:
@@ -276,7 +280,7 @@ class MathcadInterface:
                 self.worksheet.SaveAs(Path(file_path).as_posix(), "PDF")
             return True
         except Exception as e:
-            print(f"Error saving as PDF: {e}")
+            logger.error(f"Error saving as PDF: {e}")
             return False
 
     def close(self) -> bool:
@@ -291,7 +295,7 @@ class MathcadInterface:
             self.worksheet = None
             return True
         except Exception as e:
-            print(f"Error closing worksheet: {e}")
+            logger.error(f"Error closing worksheet: {e}")
             return False
 
     def quit(self):
@@ -299,5 +303,5 @@ class MathcadInterface:
             try:
                 self.mathcad_app.Quit()
             except Exception as e:
-                print(f"Error quitting Mathcad: {e}")
+                logger.error(f"Error quitting Mathcad: {e}")
         self.is_connected = False
