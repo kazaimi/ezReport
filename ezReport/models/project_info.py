@@ -9,13 +9,11 @@ from ezReport.models.data_types import NodeForce
 class ProjectInfo:
     """项目信息"""
     project_name: str = ""
-    project_code: str = ""
-    location: str = ""
+    version: str = ""
     designer: str = ""
     checker: str = ""
-    approver: str = ""
-    revision_date: str = ""
-    version: str = ""
+    date: str = ""
+    specification: str = ""
     description: str = ""
     sap2000_model_path: str = ""  # SAP2000 模型文件路径 (.sdb)
     sap2000_export_path: str = ""  # SAP2000 导出数据文件夹路径 (CSV/TXT)

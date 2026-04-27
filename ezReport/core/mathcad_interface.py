@@ -67,12 +67,12 @@ class MathcadInterface:
             print(f"Error getting outputs: {e}")
             return []
 
-    def set_real_input(self, alias: str, value: float, units: str = "") -> bool:
+    def set_real_input(self, alias: str, value: float, units: str = "", preserve_worksheet_units: bool = False) -> bool:
         if not self.worksheet:
             return False
         try:
             if self.mathcad_py:
-                self.worksheet.set_real_input(alias, value, units)
+                self.worksheet.set_real_input(alias, value, units, preserve_worksheet_units)
             else:
                 self.worksheet.SetRealInput(alias, value, units)
             return True
@@ -270,8 +270,8 @@ class MathcadInterface:
             return False
         try:
             if self.mathcad_py:
-                # MathcadPy 可能不支持 save_as_pdf
-                self.worksheet.save()
+                # MathcadPy 的 save_as 支持 PDF 导出
+                self.worksheet.save_as(Path(file_path).as_posix())
             else:
                 self.worksheet.SaveAs(Path(file_path).as_posix(), "PDF")
             return True

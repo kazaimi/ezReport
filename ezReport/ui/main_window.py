@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                                QFormLayout, QComboBox, QTextEdit,
                                QProgressBar, QTableWidget, QTableWidgetItem,
                                QHeaderView, QStyledItemDelegate, QStyleOptionViewItem,
-                               QScrollArea, QCheckBox, QStackedWidget, QDialog)
+                               QDialog)
 from PySide6.QtCore import Qt, QThread, Signal, QDate, QTimer
 from PySide6.QtGui import QFont
 from typing import Optional, List
@@ -84,159 +84,6 @@ class ExportProgressDialog(QDialog):
             self.progress_bar.setRange(0, 100)
 
 
-class QuickVerificationPanel(QWidget):
-    """快速结果校核面板"""
-    
-    def __init__(self, mathcad_interface: MathcadInterface, parent=None):
-        super().__init__(parent)
-        self.mathcad = mathcad_interface
-        self._init_ui()
-    
-    def _init_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        
-        # 标题
-        title_label = QLabel("快速结果校核")
-        title_label.setFont(QFont("Microsoft YaHei", 12, QFont.Bold))
-        title_label.setAlignment(Qt.AlignCenter)
-        layout.addWidget(title_label)
-        
-        # 分隔线
-        line = QWidget()
-        line.setFixedHeight(2)
-        line.setStyleSheet("background-color: #cccccc;")
-        layout.addWidget(line)
-        
-        # 滚动区域
-        scroll_area = QScrollArea()
-        scroll_area.setWidgetResizable(True)
-        scroll_content = QWidget()
-        scroll_layout = QVBoxLayout(scroll_content)
-        
-        # 输出变量表格
-        outputs_group = QGroupBox("输出变量结果")
-        outputs_layout = QVBoxLayout()
-        
-        self.outputs_table = QTableWidget()
-        self.outputs_table.setColumnCount(3)
-        self.outputs_table.setHorizontalHeaderLabels(["变量别名", "中文名称", "计算结果"])
-        self.outputs_table.horizontalHeader().setStretchLastSection(True)
-        self.outputs_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.outputs_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.outputs_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.outputs_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        
-        outputs_layout.addWidget(self.outputs_table)
-        outputs_group.setLayout(outputs_layout)
-        scroll_layout.addWidget(outputs_group)
-        
-        # 操作按钮
-        action_layout = QHBoxLayout()
-        
-        self.update_outputs_btn = QPushButton("刷新结果")
-        self.update_outputs_btn.clicked.connect(self._refresh_outputs)
-        
-        self.calculate_btn = QPushButton("重新计算")
-        self.calculate_btn.clicked.connect(self._calculate_and_refresh)
-        
-        action_layout.addWidget(self.update_outputs_btn)
-        action_layout.addWidget(self.calculate_btn)
-        action_layout.addStretch()
-        
-        scroll_layout.addLayout(action_layout)
-        
-        scroll_area.setWidget(scroll_content)
-        layout.addWidget(scroll_area)
-        
-        # 初始化输出变量列表
-        self._init_output_list()
-    
-    def _init_output_list(self):
-        """初始化输出变量列表"""
-        if not self.mathcad.worksheet:
-            return
-        
-        outputs = self.mathcad.get_outputs()
-        
-        self.output_aliases = []
-        self.outputs_table.setRowCount(len(outputs))
-        
-        for i, alias in enumerate(outputs):
-            # 获取变量详细信息
-            var = variable_manager.get_variable_by_alias(alias)
-            
-            # 设置别名
-            self.outputs_table.setItem(i, 0, QTableWidgetItem(alias))
-            self.output_aliases.append(alias)
-            
-            # 设置中文名称
-            if var:
-                name_item = QTableWidgetItem(var.chinese_name)
-                name_item.setToolTip(var.description)
-                self.outputs_table.setItem(i, 1, name_item)
-            else:
-                self.outputs_table.setItem(i, 1, QTableWidgetItem(alias))
-            
-            # 设置结果列（初始为空）
-            self.outputs_table.setItem(i, 2, QTableWidgetItem(""))
-    
-    def _refresh_outputs(self):
-        """刷新输出变量结果"""
-        if not self.mathcad.worksheet:
-            QMessageBox.warning(self, "错误", "请先连接 Mathcad 并打开模板。")
-            return
-        
-        # 先计算
-        if not self.mathcad.calculate():
-            QMessageBox.warning(self, "错误", "Mathcad 计算失败。")
-            return
-        
-        # 获取所有输出结果
-        success_count = 0
-        fail_count = 0
-        
-        for i, alias in enumerate(self.output_aliases):
-            value = self.mathcad.get_real_output(alias)
-            if value is not None:
-                self.outputs_table.setItem(i, 2, QTableWidgetItem(f"{value:.6f}"))
-                success_count += 1
-            else:
-                # 尝试获取字符串输出
-                str_value = self.mathcad.get_string_output(alias)
-                if str_value is not None:
-                    self.outputs_table.setItem(i, 2, QTableWidgetItem(str_value))
-                    success_count += 1
-                else:
-                    self.outputs_table.setItem(i, 2, QTableWidgetItem("错误"))
-                    fail_count += 1
-        
-        # 显示统计信息
-        status_msg = f"成功: {success_count}, 失败: {fail_count}"
-        if hasattr(self, 'parent') and self.parent():
-            if hasattr(self.parent(), 'statusBar'):
-                self.parent().statusBar().showMessage(status_msg)
-    
-    def _calculate_and_refresh(self):
-        """重新计算并刷新结果"""
-        if not self.mathcad.worksheet:
-            QMessageBox.warning(self, "错误", "请先连接 Mathcad 并打开模板。")
-            return
-        
-        # 重新计算
-        if not self.mathcad.calculate():
-            QMessageBox.warning(self, "错误", "Mathcad 计算失败。")
-            return
-        
-        # 刷新结果
-        self._refresh_outputs()
-    
-    def set_mathcad(self, mathcad: MathcadInterface):
-        """设置 Mathcad 接口"""
-        self.mathcad = mathcad
-        self._init_output_list()
-
-
 class FileExportWorker(QThread):
     """后台线程：通过 subprocess 调用独立脚本导出数据（避免 COM 线程冲突）"""
     progress_msg = Signal(str)
@@ -256,7 +103,21 @@ class FileExportWorker(QThread):
 
         print("[Worker] run() started")
 
-        # 获取脚本路径
+        frozen = getattr(sys, 'frozen', False)
+
+        if frozen:
+            # PyInstaller 打包模式：无法用 sys.executable 启动子进程脚本
+            # （sys.executable 指向 ezReport.exe 自身）
+            # 直接在当前线程中调用导出函数
+            self._run_in_process()
+        else:
+            # 开发模式：通过 subprocess 启动独立脚本，避免 COM 线程冲突
+            self._run_subprocess()
+
+    def _run_subprocess(self):
+        """开发模式下通过 subprocess 启动独立脚本"""
+        import subprocess
+
         script_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)),
             "core", "sap2000_export_worker.py"
@@ -264,7 +125,6 @@ class FileExportWorker(QThread):
 
         process = None
         try:
-            # 启动子进程运行独立脚本
             process = subprocess.Popen(
                 [sys.executable, "-u", script_path, self.model_path, self.output_dir],
                 stdout=subprocess.PIPE,
@@ -275,7 +135,6 @@ class FileExportWorker(QThread):
 
             print("[Worker] Subprocess started")
 
-            # 实时读取并处理输出
             while True:
                 line = process.stdout.readline()
                 if not line:
@@ -286,36 +145,13 @@ class FileExportWorker(QThread):
 
                 try:
                     data = json.loads(line)
-                    msg_type = data.get("type")
-
-                    if msg_type == "progress":
-                        self.progress_msg.emit(data.get("msg", ""))
-                    elif msg_type == "error":
-                        self.error_info = data.get("msg", "")
-                        print(f"[Worker] Got error: {self.error_info}")
-                    elif msg_type == "success":
-                        self.exported_files = data.get("files", [])
-                        print(f"[Worker] Got success with files: {self.exported_files}")
+                    self._handle_worker_message(data)
                 except json.JSONDecodeError:
                     self.progress_msg.emit(line)
 
             print("[Worker] Finished reading output")
-
-            # 等待进程结束
             return_code = process.wait()
-            print(f"[Worker] Process finished with return_code={return_code}")
-            print(f"[Worker] exported_files={self.exported_files}")
-            print(f"[Worker] error_info={self.error_info}")
-
-            # 设置结果 - 如果收到了 success 消息并且有文件，就认为成功
-            if self.exported_files and not self.error_info:
-                self.success = True
-                print("[Worker] Set success=True (has files, no error)")
-            elif not self.error_info and return_code == 0:
-                self.success = True
-                print("[Worker] Set success=True (no error, return_code=0)")
-            else:
-                print(f"[Worker] success remains False")
+            self._finalize_result(return_code)
 
         except Exception as e:
             self.error_info = f"启动导出脚本失败:\n\n{str(e)}"
@@ -327,19 +163,157 @@ class FileExportWorker(QThread):
                     process.stderr.close()
                 except:
                     pass
+            self._emit_signals()
 
-            # 发送信号
-            print(f"[Worker] Sending signal: success={self.success}, files={len(self.exported_files)} files")
-            if self.success:
-                self.finished_success.emit(self.exported_files)
-                print("[Worker] finished_success signal emitted")
-            else:
-                self.finished_error.emit(self.error_info or "导出失败")
-                print("[Worker] finished_error signal emitted")
+    def _run_in_process(self):
+        """打包模式下：直接在当前 QThread 中调用导出逻辑
+
+        通过队列实现实时进度：在子线程中运行导出逻辑，将输出行逐条放入队列，
+        主线程读取队列并发射进度信号。
+        """
+        print("[Worker] Running export in-process (PyInstaller mode)")
+        import threading
+        import queue
+        import logging
+
+        # 将异常同时写入日志文件，方便打包后排查
+        log_path = os.path.join(os.path.dirname(self.output_dir), "ezReport_export_error.log")
+        try:
+            logging.basicConfig(filename=log_path, level=logging.ERROR,
+                                format='%(asctime)s %(message)s')
+            logging.error("=== 开始导出 (frozen 模式) ===")
+            logging.error(f"模型路径: {self.model_path}")
+            logging.error(f"输出目录: {self.output_dir}")
+        except:
+            pass
+
+        output_queue = queue.Queue()
+        export_error = [None]  # 用 list 包裹以便在闭包中赋值
+
+        class QueueWriter:
+            """替换 sys.stdout，将每一行输出放入队列"""
+            def __init__(self, q):
+                self._q = q
+                self._buf = []
+
+            def write(self, s):
+                self._buf.append(s)
+                if '\n' in s:
+                    line = ''.join(self._buf).rstrip('\n')
+                    self._buf.clear()
+                    if line:
+                        self._q.put(line)
+
+            def flush(self):
+                if self._buf:
+                    line = ''.join(self._buf).rstrip('\n')
+                    self._buf.clear()
+                    if line:
+                        self._q.put(line)
+
+        def run_export():
+            """在子线程中运行导出"""
+            old_stdout = sys.stdout
+            try:
+                from ezReport.core.sap2000_export_worker import export_data
+                sys.stdout = QueueWriter(output_queue)
+
+                # 尝试在子线程中初始化 COM（STA 模式，SAP2000 期望的单元模型）
+                # 这解决 PyInstaller 打包后 comtypes 在同进程线程中的兼容性问题
+                import pythoncom
+                try:
+                    pythoncom.CoInitialize()  # 初始化为 STA
+                    logging.error("COM 已初始化为 STA")
+                except Exception as com_init_err:
+                    logging.error(f"COM 初始化 (pythoncom) 失败: {com_init_err}")
+
+                export_data(self.model_path, self.output_dir)
+            except Exception as e:
+                import traceback
+                tb = traceback.format_exc()
+                export_error[0] = f"{str(e)}\n{tb}"
+                logging.error(f"导出线程异常: {export_error[0]}")
+            finally:
+                try:
+                    pythoncom.CoUninitialize()
+                except:
+                    pass
+                sys.stdout = old_stdout
+                output_queue.put(None)  # 哨兵，表示结束
+
+        export_thread = threading.Thread(target=run_export, daemon=True)
+        export_thread.start()
+
+        # 从队列读取并实时发射信号
+        while True:
+            line = output_queue.get()
+            if line is None:
+                break
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+                self._handle_worker_message(data)
+            except json.JSONDecodeError:
+                self.progress_msg.emit(line)
+
+        export_thread.join(timeout=10)
+
+        if export_error[0]:
+            self.error_info = f"导出过程出错:\n\n{export_error[0]}"
+            print(f"[Worker] Exception: {export_error[0]}")
+
+        if not self.error_info and self.exported_files:
+            self.success = True
+            print("[Worker] In-process export succeeded")
+        elif not self.error_info:
+            self.error_info = "导出失败（未知错误）"
+            print("[Worker] In-process export failed: no files exported")
+
+        self._emit_signals()
+
+    def _handle_worker_message(self, data):
+        """处理工作线程的消息"""
+        msg_type = data.get("type")
+        if msg_type == "progress":
+            self.progress_msg.emit(data.get("msg", ""))
+        elif msg_type == "error":
+            self.error_info = data.get("msg", "")
+            print(f"[Worker] Got error: {self.error_info}")
+        elif msg_type == "success":
+            self.exported_files = data.get("files", [])
+            print(f"[Worker] Got success with files: {self.exported_files}")
+
+    def _finalize_result(self, return_code):
+        """根据返回码和已收到的消息设置最终结果"""
+        print(f"[Worker] Process finished with return_code={return_code}")
+        print(f"[Worker] exported_files={self.exported_files}")
+        print(f"[Worker] error_info={self.error_info}")
+
+        if self.exported_files and not self.error_info:
+            self.success = True
+            print("[Worker] Set success=True (has files, no error)")
+        elif not self.error_info and return_code == 0:
+            self.success = True
+            print("[Worker] Set success=True (no error, return_code=0)")
+        else:
+            print(f"[Worker] success remains False")
+
+    def _emit_signals(self):
+        """发送最终信号"""
+        print(f"[Worker] Sending signal: success={self.success}, files={len(self.exported_files)} files")
+        if self.success:
+            self.finished_success.emit(self.exported_files)
+            print("[Worker] finished_success signal emitted")
+        else:
+            self.finished_error.emit(self.error_info or "导出失败")
+            print("[Worker] finished_error signal emitted")
 
 
 class ExtractionWorker(QThread):
     progress_changed = Signal(int, int, str)
+    coord_search_result = Signal(str)  # 坐标搜索结果详情
     finished_success = Signal(list, list, list)  # frame_forces, joint_reactions, joint_loads
     finished_error = Signal(str)
 
@@ -378,24 +352,66 @@ class ExtractionWorker(QThread):
                     self.progress_changed.emit(0, total_groups, f"正在筛选 {len(points)} 个坐标点的节点...")
                     print(f"多点筛选: {points}, 容差: {tolerance}")  # 调试输出
 
+                    # 先获取 Group 中的节点
+                    group_joints = set()
+                    for gp in self.groups:
+                        objects = self.extractor.sap.get_objects_in_group(gp)
+                        # 从 Frame 端点获取节点
+                        frames = objects.get('Frame', [])
+                        if frames:
+                            frame_joints = self.extractor.sap.get_joints_for_frames(frames)
+                            group_joints.update(frame_joints)
+                        # 如果 Group 中有 Joint 对象
+                        if objects.get('Joint'):
+                            group_joints.update(objects['Joint'])
+
                     all_joints = set()
-                    for point in points:
+                    coord_search_details = []
+                    for idx, point in enumerate(points):
                         # 构建筛选条件
                         conditions = []
+                        coord_parts = []
                         if point.get('x') is not None:
                             conditions.append(('x', point['x'], tolerance))
+                            coord_parts.append(f"X={point['x']}")
                         if point.get('y') is not None:
                             conditions.append(('y', point['y'], tolerance))
+                            coord_parts.append(f"Y={point['y']}")
                         if point.get('z') is not None:
                             conditions.append(('z', point['z'], tolerance))
+                            coord_parts.append(f"Z={point['z']}")
 
                         if conditions:
                             joints = self.extractor.sap.get_joints_by_multi_axis(conditions)
                             all_joints.update(joints)
+                            coord_label = ", ".join(coord_parts)
+                            # 计算该坐标点与 Group 的交集
+                            intersection_count = len(set(joints).intersection(group_joints))
+                            coord_search_details.append(
+                                f"  坐标点{idx+1} ({coord_label}): 找到 {len(joints)} 个节点, 与Group交集: {intersection_count} 个"
+                            )
 
                     filtered_joints = list(all_joints)
-                    self.progress_changed.emit(0, total_groups, f"找到 {len(filtered_joints)} 个节点")
-                    print(f"找到节点: {len(filtered_joints)} 个")  # 调试输出
+
+                    # 计算最终交集
+                    coord_joints = set(filtered_joints)
+                    intersection_joints = coord_joints.intersection(group_joints)
+
+                    # 发送坐标搜索详情
+                    if coord_search_details:
+                        detail_msg = (
+                            f"坐标筛选结果 (容差={tolerance}):\n"
+                            + "\n".join(coord_search_details)
+                            + f"\n  坐标筛选合计 (去重后): {len(filtered_joints)} 个节点"
+                            + f"\n  Group 中节点数: {len(group_joints)} 个"
+                            + f"\n  最终交集: {len(intersection_joints)} 个节点"
+                        )
+                        self.coord_search_result.emit(detail_msg)
+
+                    # 使用交集作为最终筛选结果
+                    filtered_joints = list(intersection_joints)
+                    self.progress_changed.emit(0, total_groups, f"找到 {len(filtered_joints)} 个节点 (与Group交集)")
+                    print(f"找到节点: {len(filtered_joints)} 个 (坐标筛选 {len(coord_joints)} ∩ Group {len(group_joints)})")
 
                 elif mode == 'single_coord':
                     # 单坐标筛选模式
@@ -529,6 +545,7 @@ class MainWindow(QMainWindow):
         self.joint_forces: List = []
         self.joint_loads: List = []
         self.group_extractor: Optional[SAP2000GroupExtractor] = None
+        self.locked_values: set = set()  # 存储已锁定的变量别名
 
         self._init_ui()
 
@@ -538,6 +555,7 @@ class MainWindow(QMainWindow):
         main_layout = QVBoxLayout(central_widget)
 
         self.tab_widget = QTabWidget()
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
         main_layout.addWidget(self.tab_widget)
 
         self._create_project_tab()
@@ -545,9 +563,51 @@ class MainWindow(QMainWindow):
         self._create_data_viewer_tab()
         self._create_mathcad_tab()
         self._create_report_tab()
-        self._create_verification_tab()
 
         self.statusBar().showMessage("Ready")
+
+    def _on_tab_changed(self, index):
+        """Tab 切换时更新对应页面"""
+        tab_text = self.tab_widget.tabText(index)
+        if tab_text == "生成报告":
+            self._update_report_tab()
+
+    def _update_report_tab(self):
+        """更新报告页的信息"""
+        # 更新模板路径
+        template_path = self.mathcad_template_edit.text()
+        if template_path and os.path.exists(template_path):
+            self.report_template_path_label.setText(template_path)
+            self.report_template_path_label.setStyleSheet("color: #333;")
+        else:
+            self.report_template_path_label.setText("未选择")
+            self.report_template_path_label.setStyleSheet("color: #666;")
+
+        # 更新变量数量
+        if hasattr(self, 'input_aliases'):
+            self.report_input_count_label.setText(str(len(self.input_aliases)))
+        else:
+            self.report_input_count_label.setText("0")
+
+        if hasattr(self, 'output_aliases'):
+            self.report_output_count_label.setText(str(len(self.output_aliases)))
+        else:
+            self.report_output_count_label.setText("0")
+
+        # 更新输出路径
+        export_path = self.sap_export_path_edit.text()
+        if export_path:
+            report_dir = os.path.join(export_path, "report")
+            self.report_output_path_label.setText(report_dir)
+        else:
+            self.report_output_path_label.setText("请先设置导出数据文件夹")
+
+        # 更新报告文件名预览
+        project_name = self.project_name_edit.text() or "Unnamed"
+        date_str = self.date_edit.text() or QDate.currentDate().toString("yyyy-MM-dd")
+        version_str = self.version_edit.text() or "v1"
+        report_filename = f"{project_name}_{date_str}_{version_str}_Joint calculation report.mcdx"
+        self.report_filename_label.setText(report_filename)
 
     def _create_project_tab(self):
         project_tab = QWidget()
@@ -557,23 +617,22 @@ class MainWindow(QMainWindow):
         info_layout = QFormLayout()
 
         self.project_name_edit = QLineEdit()
-        self.project_code_edit = QLineEdit()
-        self.location_edit = QLineEdit()
+        self.version_edit = QLineEdit()
         self.designer_edit = QLineEdit()
         self.checker_edit = QLineEdit()
-        self.approver_edit = QLineEdit()
         self.date_edit = QLineEdit()
         self.date_edit.setText(QDate.currentDate().toString("yyyy-MM-dd"))
+        self.specification_edit = QTextEdit()
+        self.specification_edit.setMaximumHeight(60)
         self.description_edit = QTextEdit()
 
         info_layout.addRow("项目名称:", self.project_name_edit)
-        info_layout.addRow("项目编号:", self.project_code_edit)
-        info_layout.addRow("工程地点:", self.location_edit)
+        info_layout.addRow("版本号:", self.version_edit)
         info_layout.addRow("设计人员:", self.designer_edit)
         info_layout.addRow("校核人员:", self.checker_edit)
-        info_layout.addRow("审批人员:", self.approver_edit)
-        info_layout.addRow("日 &nbsp;&nbsp;&nbsp;&nbsp;期:", self.date_edit)
-        info_layout.addRow("备 &nbsp;&nbsp;&nbsp;&nbsp;注:", self.description_edit)
+        info_layout.addRow("日期:", self.date_edit)
+        info_layout.addRow("规范:", self.specification_edit)
+        info_layout.addRow("备注:", self.description_edit)
 
         info_group.setLayout(info_layout)
         layout.addWidget(info_group)
@@ -650,26 +709,6 @@ class MainWindow(QMainWindow):
 
         file_export_group.setLayout(file_export_layout)
         layout.addWidget(file_export_group)
-
-        # --- 从已运行的 SAP2000 导出 ---
-        attach_export_group = QGroupBox("从已运行的 SAP2000 导出")
-        attach_export_layout = QVBoxLayout()
-
-        attach_info = QLabel("如果 SAP2000 已手动打开模型，可以附加并导出。")
-        attach_info.setStyleSheet("color: #666;")
-        attach_export_layout.addWidget(attach_info)
-
-        attach_btn_layout = QHBoxLayout()
-
-        self.attach_export_btn = QPushButton("📤 附加到当前 SAP2000 并导出")
-        self.attach_export_btn.clicked.connect(self._quick_export_sap_data)
-
-        attach_btn_layout.addWidget(self.attach_export_btn)
-        attach_btn_layout.addStretch()
-        attach_export_layout.addLayout(attach_btn_layout)
-
-        attach_export_group.setLayout(attach_export_layout)
-        layout.addWidget(attach_export_group)
 
         # --- 数据导出区 ---
         conn_group = QGroupBox("数据加载")
@@ -758,15 +797,65 @@ class MainWindow(QMainWindow):
         conn_group.setLayout(conn_layout)
         layout.addWidget(conn_group)
 
-        inputs_group = QGroupBox("Mathcad 输入变量")
+        # 数据摘要面板
+        data_summary_group = QGroupBox("提取数据摘要")
+        data_summary_layout = QHBoxLayout()
+
+        self.frame_count_label = QLabel("Frame内力: 0 条")
+        self.joint_count_label = QLabel("Joint反力: 0 条")
+        self.load_count_label = QLabel("Joint荷载: 0 条")
+
+        data_summary_layout.addWidget(self.frame_count_label)
+        data_summary_layout.addWidget(self.joint_count_label)
+        data_summary_layout.addWidget(self.load_count_label)
+        data_summary_layout.addStretch()
+
+        data_summary_group.setLayout(data_summary_layout)
+        layout.addWidget(data_summary_group)
+
+        # 输入变量映射面板
+        inputs_group = QGroupBox("Mathcad 输入变量映射")
         inputs_layout = QVBoxLayout()
 
+        # 映射表格：别名、中文名称、数据来源、值
         self.mathcad_inputs_table = QTableWidget()
-        self.mathcad_inputs_table.setColumnCount(2)
-        self.mathcad_inputs_table.setHorizontalHeaderLabels(["变量别名", "值"])
-        self.mathcad_inputs_table.horizontalHeader().setStretchLastSection(True)
+        self.mathcad_inputs_table.setColumnCount(4)
+        self.mathcad_inputs_table.setHorizontalHeaderLabels(["变量别名", "中文名称", "数据来源", "值"])
+        self.mathcad_inputs_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.mathcad_inputs_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
+        self.mathcad_inputs_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.mathcad_inputs_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Fixed)
+        self.mathcad_inputs_table.setColumnWidth(0, 120)
+        self.mathcad_inputs_table.setColumnWidth(1, 120)
+        self.mathcad_inputs_table.setColumnWidth(3, 100)
 
         inputs_layout.addWidget(self.mathcad_inputs_table)
+
+        # 映射操作按钮
+        map_btn_layout = QHBoxLayout()
+        self.auto_map_btn = QPushButton("自动映射")
+        self.auto_map_btn.clicked.connect(self._auto_map_variables)
+        self.auto_map_btn.setToolTip("根据变量名称自动匹配内力数据")
+
+        self.clear_map_btn = QPushButton("清除映射")
+        self.clear_map_btn.clicked.connect(self._clear_variable_mapping)
+
+        self.apply_values_btn = QPushButton("应用数值")
+        self.apply_values_btn.clicked.connect(self._apply_mapped_values)
+        self.apply_values_btn.setToolTip("将映射的数值填入表格")
+
+        self.unlock_btn = QPushButton("解锁全部")
+        self.unlock_btn.clicked.connect(self._unlock_all_values)
+        self.unlock_btn.setToolTip("解锁所有已锁定的数值，允许重新录入")
+        self.unlock_btn.setEnabled(False)
+
+        map_btn_layout.addWidget(self.auto_map_btn)
+        map_btn_layout.addWidget(self.clear_map_btn)
+        map_btn_layout.addWidget(self.apply_values_btn)
+        map_btn_layout.addWidget(self.unlock_btn)
+        map_btn_layout.addStretch()
+
+        inputs_layout.addLayout(map_btn_layout)
         inputs_group.setLayout(inputs_layout)
         layout.addWidget(inputs_group)
 
@@ -774,9 +863,13 @@ class MainWindow(QMainWindow):
         outputs_layout = QVBoxLayout()
 
         self.mathcad_outputs_table = QTableWidget()
-        self.mathcad_outputs_table.setColumnCount(2)
-        self.mathcad_outputs_table.setHorizontalHeaderLabels(["变量别名", "值"])
+        self.mathcad_outputs_table.setColumnCount(3)
+        self.mathcad_outputs_table.setHorizontalHeaderLabels(["变量别名", "中文名称", "计算结果"])
         self.mathcad_outputs_table.horizontalHeader().setStretchLastSection(True)
+        self.mathcad_outputs_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.mathcad_outputs_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.mathcad_outputs_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.mathcad_outputs_table.setEditTriggers(QTableWidget.NoEditTriggers)
 
         outputs_layout.addWidget(self.mathcad_outputs_table)
         outputs_group.setLayout(outputs_layout)
@@ -791,8 +884,13 @@ class MainWindow(QMainWindow):
         self.calculate_mathcad_btn.clicked.connect(self._calculate_mathcad)
         self.calculate_mathcad_btn.setEnabled(False)
 
+        self.refresh_outputs_btn = QPushButton("刷新结果")
+        self.refresh_outputs_btn.clicked.connect(self._refresh_mathcad_outputs)
+        self.refresh_outputs_btn.setEnabled(False)
+
         action_layout.addWidget(self.update_mathcad_btn)
         action_layout.addWidget(self.calculate_mathcad_btn)
+        action_layout.addWidget(self.refresh_outputs_btn)
         action_layout.addStretch()
 
         layout.addLayout(action_layout)
@@ -803,19 +901,43 @@ class MainWindow(QMainWindow):
         report_tab = QWidget()
         layout = QVBoxLayout(report_tab)
 
-        preview_group = QGroupBox("报告预览")
-        preview_layout = QVBoxLayout()
+        # Mathcad 模板信息
+        template_group = QGroupBox("Mathcad 模板")
+        template_layout = QFormLayout()
 
-        self.report_preview = QTextEdit()
-        self.report_preview.setReadOnly(True)
+        self.report_template_path_label = QLabel("未选择")
+        self.report_template_path_label.setStyleSheet("color: #666;")
+        template_layout.addRow("模板文件:", self.report_template_path_label)
 
-        preview_layout.addWidget(self.report_preview)
-        preview_group.setLayout(preview_layout)
-        layout.addWidget(preview_group)
+        self.report_input_count_label = QLabel("0")
+        self.report_output_count_label = QLabel("0")
+        template_layout.addRow("输入变量数:", self.report_input_count_label)
+        template_layout.addRow("输出变量数:", self.report_output_count_label)
 
+        template_group.setLayout(template_layout)
+        layout.addWidget(template_group)
+
+        # 输出设置
+        output_group = QGroupBox("输出设置")
+        output_layout = QFormLayout()
+
+        self.report_output_path_label = QLabel("自动生成")
+        self.report_output_path_label.setStyleSheet("color: #666;")
+        output_layout.addRow("输出路径:", self.report_output_path_label)
+
+        self.report_filename_label = QLabel("")
+        self.report_filename_label.setStyleSheet("color: #1976d2; font-weight: bold;")
+        output_layout.addRow("报告文件名:", self.report_filename_label)
+
+        output_group.setLayout(output_layout)
+        layout.addWidget(output_group)
+
+        # 操作按钮
         action_layout = QHBoxLayout()
         self.generate_report_btn = QPushButton("生成报告")
         self.generate_report_btn.clicked.connect(self._generate_report)
+        self.generate_report_btn.setStyleSheet("background-color: #1976d2; color: white; padding: 8px;")
+
         self.export_pdf_btn = QPushButton("导出 PDF")
         self.export_pdf_btn.clicked.connect(self._export_pdf)
 
@@ -826,8 +948,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(action_layout)
 
         self.progress_bar = QProgressBar()
-
         layout.addWidget(self.progress_bar)
+
+        # 状态标签
+        self.report_status_label = QLabel("")
+        layout.addWidget(self.report_status_label)
 
         self.tab_widget.addTab(report_tab, "生成报告")
 
@@ -839,18 +964,7 @@ class MainWindow(QMainWindow):
         self.data_viewer = ForcesDataViewer(self)
         layout.addWidget(self.data_viewer)
         
-        self.tab_widget.addTab(self.data_viewer_tab, "洗牌与审查站")
-
-    def _create_verification_tab(self):
-        """创建快速结果校核标签页"""
-        verification_tab = QWidget()
-        layout = QVBoxLayout(verification_tab)
-        
-        # 创建快速校核面板
-        self.verification_panel = QuickVerificationPanel(self.mathcad, self)
-        layout.addWidget(self.verification_panel)
-        
-        self.tab_widget.addTab(verification_tab, "快速校核")
+        self.tab_widget.addTab(self.data_viewer_tab, "数据过滤")
 
     def _browse_sap_model_file(self):
         """浏览选择 SAP2000 模型文件"""
@@ -887,51 +1001,6 @@ class MainWindow(QMainWindow):
         if dir_path:
             self.output_path_edit.setText(dir_path)
             self.project_info.output_report_path = dir_path
-
-    def _quick_export_sap_data(self):
-        """快速导出：直接附加到已运行的 SAP2000 并导出数据"""
-        # 先尝试获取当前打开的模型路径
-        model_path = self.sap_model_path_edit.text()
-
-        if model_path and os.path.exists(model_path):
-            # 使用模型文件夹中的 extraction results
-            model_dir = os.path.dirname(model_path)
-            model_name = os.path.splitext(os.path.basename(model_path))[0]
-            output_dir = os.path.join(model_dir, f"{model_name} - extraction results")
-        else:
-            # 如果没有设置模型路径，使用默认位置
-            import pathlib
-            output_dir = os.path.join(pathlib.Path.home(), "Desktop", "ezReport_caches")
-
-        # 清空或创建文件夹
-        if os.path.exists(output_dir):
-            for f in os.listdir(output_dir):
-                try:
-                    os.remove(os.path.join(output_dir, f))
-                except:
-                    pass
-        else:
-            os.makedirs(output_dir, exist_ok=True)
-
-        # 更新 UI 显示的路径
-        self.sap_export_path_edit.setText(output_dir)
-        self.project_info.sap2000_export_path = output_dir
-
-        # 禁用按钮
-        self.attach_export_btn.setEnabled(False)
-        self.attach_export_btn.setText("正在导出...")
-
-        # 创建进度对话框
-        self.export_progress_dialog = ExportProgressDialog(self)
-        self.export_progress_dialog.set_title("正在从 SAP2000 导出数据...")
-        self.export_progress_dialog.show()
-
-        # 使用后台线程
-        self.quick_export_worker = AutoExportWorker(output_dir)
-        self.quick_export_worker.progress_msg.connect(self._on_export_progress)
-        self.quick_export_worker.finished_success.connect(self._on_quick_export_success)
-        self.quick_export_worker.finished_error.connect(self._on_quick_export_error)
-        self.quick_export_worker.start()
 
     def _export_from_model_file(self):
         """从模型文件直接导出：自动启动 SAP2000、打开模型、导出数据"""
@@ -1080,46 +1149,6 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, "导出失败", f"导出数据失败:\n\n{err_msg}")
         self.statusBar().showMessage("导出失败")
 
-    def _on_quick_export_success(self):
-        """快速导出成功"""
-        # 关闭进度对话框
-        if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
-            self.export_progress_dialog.close()
-            self.export_progress_dialog = None
-
-        self.attach_export_btn.setEnabled(True)
-        self.attach_export_btn.setText("📤 附加到当前 SAP2000 并导出")
-        output_dir = self.sap_export_path_edit.text()
-        QMessageBox.information(self, "导出成功",
-            f"数据已成功导出到:\n{output_dir}\n\n"
-            f"包含文件:\n"
-            f"• Group Assignments.csv\n"
-            f"• Frame Section Assignments.csv\n"
-            f"• Element Forces - Frames.csv\n"
-            f"• Joint Reactions.csv\n"
-            f"• Joint Load Assignments.csv (节点荷载)\n"
-            f"• Connectivity.csv (Frame端点关系)\n"
-            f"• Joint Coordinates.csv (节点坐标)\n\n"
-            f"点击\"扫描解析 CSV 文件夹\"加载数据。")
-        self.statusBar().showMessage("数据导出完成！")
-
-    def _on_quick_export_error(self, err_msg):
-        """快速导出失败"""
-        # 关闭进度对话框
-        if hasattr(self, 'export_progress_dialog') and self.export_progress_dialog:
-            self.export_progress_dialog.close()
-            self.export_progress_dialog = None
-
-        self.attach_export_btn.setEnabled(True)
-        self.attach_export_btn.setText("📤 附加到当前 SAP2000 并导出")
-        QMessageBox.warning(self, "导出失败",
-            f"无法导出数据。\n\n"
-            f"请确保:\n"
-            f"1. SAP2000 已启动并打开了模型\n"
-            f"2. 模型已运行分析\n\n"
-            f"错误信息:\n{err_msg}")
-        self.statusBar().showMessage("导出失败")
-        
     def _load_sap2000_db(self):
         """Scan and load CSV/TXT directory (async to prevent UI freeze)"""
         model_path = self.sap_export_path_edit.text()
@@ -1208,7 +1237,6 @@ class MainWindow(QMainWindow):
             
             self.node_forces = self.sap_db.get_joint_forces(all_objs['Joint'], load_cases)
             self.statusBar().showMessage(f"已提取 {len(self.node_forces)} 条节点力数据")
-            self._update_report_preview()
         except Exception as e:
             QMessageBox.warning(self, "错误", f"提取节点力时出错: {str(e)}")
             self.statusBar().showMessage("提取节点力失败")
@@ -1311,6 +1339,7 @@ class MainWindow(QMainWindow):
             )
             self.worker.finished_success.connect(self._on_extract_success)
             self.worker.finished_error.connect(self._on_extract_error)
+            self.worker.coord_search_result.connect(self._on_coord_search_result)
             
             self.get_group_forces_btn.setEnabled(False)
             self.worker.start()
@@ -1340,9 +1369,9 @@ class MainWindow(QMainWindow):
             self.data_viewer.load_forces(self.frame_forces)
             msg_detail = f"共提取了 {len(frame_forces)} 条杆件内力数据"
 
-        # 跳转到 洗牌与审查站 tab
+        # 跳转到 数据过滤 tab
         for i in range(self.tab_widget.count()):
-            if self.tab_widget.tabText(i) == "洗牌与审查站":
+            if self.tab_widget.tabText(i) == "数据过滤":
                 self.tab_widget.setCurrentIndex(i)
                 break
 
@@ -1350,7 +1379,6 @@ class MainWindow(QMainWindow):
                               f"提取完成！\n{msg_detail}\n已自动跳转至数据清洗站。")
         self.progress_widget.set_progress(100)
 
-        self._update_report_preview()
         self.get_group_forces_btn.setEnabled(True)
 
     def _on_extract_error(self, error_msg):
@@ -1359,6 +1387,10 @@ class MainWindow(QMainWindow):
         self.progress_widget.set_status("提取失败")
         self.get_group_forces_btn.setEnabled(True)
 
+    def _on_coord_search_result(self, result_msg):
+        """显示坐标搜索结果详情"""
+        QMessageBox.information(self, "坐标筛选结果", result_msg)
+
     def _connect_mathcad(self):
         if self.mathcad.connect(visible=False):
             self.mathcad_status_label.setText("已连接")
@@ -1366,15 +1398,13 @@ class MainWindow(QMainWindow):
             self.mathcad_disconnect_btn.setEnabled(True)
             self.update_mathcad_btn.setEnabled(True)
             self.calculate_mathcad_btn.setEnabled(True)
+            self.refresh_outputs_btn.setEnabled(True)
             self.statusBar().showMessage("Mathcad 已连接")
 
             template_path = self.mathcad_template_edit.text()
             if template_path:
                 self.mathcad.open_worksheet(template_path)
                 self._load_mathcad_io()
-                
-                # 更新快速校核面板
-                self.verification_panel.set_mathcad(self.mathcad)
         else:
             QMessageBox.warning(self, "连接失败", "无法连接到 Mathcad，请确保 Mathcad Prime 已安装。")
 
@@ -1386,23 +1416,112 @@ class MainWindow(QMainWindow):
         self.mathcad_disconnect_btn.setEnabled(False)
         self.update_mathcad_btn.setEnabled(False)
         self.calculate_mathcad_btn.setEnabled(False)
+        self.refresh_outputs_btn.setEnabled(False)
         self.statusBar().showMessage("Mathcad 已断开")
 
     def _load_mathcad_io(self):
         inputs = self.mathcad.get_inputs()
         outputs = self.mathcad.get_outputs()
 
+        # 保存已应用的值和数据来源，重建表格后恢复
+        saved_values = {}
+        saved_sources = {}
+        if hasattr(self, 'input_aliases') and hasattr(self, 'input_source_combos'):
+            for i, alias in enumerate(self.input_aliases):
+                value_item = self.mathcad_inputs_table.item(i, 3)
+                if value_item and value_item.text():
+                    saved_values[alias] = value_item.text()
+                if i < len(self.input_source_combos):
+                    saved_sources[alias] = self.input_source_combos[i].currentText()
+
+        # 构建数据来源选项列表
+        data_source_options = ["手动输入"]
+        # 项目信息
+        data_source_options.append("项目信息 - 项目名称")
+        data_source_options.append("项目信息 - 版本号")
+        data_source_options.append("项目信息 - 设计人员")
+        data_source_options.append("项目信息 - 校核人员")
+        data_source_options.append("项目信息 - 日期")
+        data_source_options.append("项目信息 - 规范")
+        data_source_options.append("项目信息 - 备注")
+        # Frame 内力（始终显示）
+        data_source_options.append("Frame内力 - 最大M3")
+        data_source_options.append("Frame内力 - 最大M2")
+        data_source_options.append("Frame内力 - 最大V2")
+        data_source_options.append("Frame内力 - 最大V3")
+        data_source_options.append("Frame内力 - 最大P")
+        data_source_options.append("Frame内力 - 最大T")
+        # Joint 荷载（始终显示）
+        data_source_options.append("Joint荷载 - 最大Fx")
+        data_source_options.append("Joint荷载 - 最大Fy")
+        data_source_options.append("Joint荷载 - 最大Fz")
+        data_source_options.append("Joint荷载 - 最大Mx")
+        data_source_options.append("Joint荷载 - 最大My")
+        data_source_options.append("Joint荷载 - 最大Mz")
+        # Joint 反力（始终显示）
+        data_source_options.append("Joint反力 - 最大Fx")
+        data_source_options.append("Joint反力 - 最大Fy")
+        data_source_options.append("Joint反力 - 最大Fz")
+        data_source_options.append("Joint反力 - 最大Mx")
+        data_source_options.append("Joint反力 - 最大My")
+        data_source_options.append("Joint反力 - 最大Mz")
+
         self.mathcad_inputs_table.setRowCount(len(inputs))
         self.input_aliases = []
+        self.input_source_combos = []  # 存储下拉框引用
+
         for i, inp in enumerate(inputs):
+            var = variable_manager.get_variable_by_alias(inp)
+
+            # 列0: 变量别名
             self.mathcad_inputs_table.setItem(i, 0, QTableWidgetItem(inp))
-            self.mathcad_inputs_table.setItem(i, 1, QTableWidgetItem(""))
             self.input_aliases.append(inp)
 
+            # 列1: 中文名称
+            if var:
+                name_item = QTableWidgetItem(var.chinese_name)
+                name_item.setToolTip(var.description)
+                self.mathcad_inputs_table.setItem(i, 1, name_item)
+            else:
+                self.mathcad_inputs_table.setItem(i, 1, QTableWidgetItem(inp))
+
+            # 列2: 数据来源下拉框
+            source_combo = QComboBox()
+            source_combo.addItems(data_source_options)
+            source_combo.setCurrentIndex(0)  # 默认"手动输入"
+            self.mathcad_inputs_table.setCellWidget(i, 2, source_combo)
+            self.input_source_combos.append(source_combo)
+
+            # 列3: 值（恢复已保存的值，否则为空）
+            if inp in saved_values:
+                self.mathcad_inputs_table.setItem(i, 3, QTableWidgetItem(saved_values[inp]))
+            else:
+                self.mathcad_inputs_table.setItem(i, 3, QTableWidgetItem(""))
+
+            # 恢复已保存的数据来源下拉框选择
+            if inp in saved_sources:
+                idx = source_combo.findText(saved_sources[inp])
+                if idx >= 0:
+                    source_combo.setCurrentIndex(idx)
+
         self.mathcad_outputs_table.setRowCount(len(outputs))
+        self.output_aliases = []
         for i, out in enumerate(outputs):
+            var = variable_manager.get_variable_by_alias(out)
             self.mathcad_outputs_table.setItem(i, 0, QTableWidgetItem(out))
-            self.mathcad_outputs_table.setItem(i, 1, QTableWidgetItem(""))
+            if var:
+                name_item = QTableWidgetItem(var.chinese_name)
+                name_item.setToolTip(var.description)
+                self.mathcad_outputs_table.setItem(i, 1, name_item)
+            else:
+                self.mathcad_outputs_table.setItem(i, 1, QTableWidgetItem(out))
+            self.mathcad_outputs_table.setItem(i, 2, QTableWidgetItem(""))
+            self.output_aliases.append(out)
+
+        # 更新数据摘要
+        self._update_data_summary()
+        # 更新解锁按钮状态
+        self.unlock_btn.setEnabled(len(self.locked_values) > 0)
 
     def _update_mathcad(self):
         if not self.mathcad.worksheet:
@@ -1411,125 +1530,347 @@ class MainWindow(QMainWindow):
 
         for i in range(self.mathcad_inputs_table.rowCount()):
             alias = self.mathcad_inputs_table.item(i, 0).text()
-            value_str = self.mathcad_inputs_table.item(i, 1).text()
+            value_str = self.mathcad_inputs_table.item(i, 3).text()
             if value_str:
                 try:
                     value = float(value_str)
-                    self.mathcad.set_real_input(alias, value)
+                    # 从变量定义中获取单位
+                    var = variable_manager.get_variable_by_alias(alias)
+                    units = var.units if var and var.units else ""
+                    # preserve_worksheet_units=False 让传入的单位覆盖工作表单位
+                    self.mathcad.set_real_input(alias, value, units, preserve_worksheet_units=False)
                 except ValueError:
                     self.mathcad.set_string_input(alias, value_str)
 
         self.mathcad.save()
         QMessageBox.information(self, "成功", "Mathcad 输入已更新。")
 
+    def _update_data_summary(self):
+        """更新数据摘要面板"""
+        self.frame_count_label.setText(f"Frame内力: {len(self.frame_forces)} 条")
+        self.joint_count_label.setText(f"Joint反力: {len(self.node_forces)} 条")
+        self.load_count_label.setText(f"Joint荷载: {len(self.joint_loads)} 条")
+
+    def _get_force_stat(self, data_list, attr, stat_type="abs_max"):
+        """从内力数据列表中获取统计值
+
+        Args:
+            data_list: FrameForce/NodeForce/JointLoad 列表
+            attr: 属性名 (p, v2, v3, t, m2, m3, f1, f2, f3 等)
+            stat_type: "abs_max", "max", "min"
+        Returns:
+            (value, output_case) 或 (None, None)
+        """
+        if not data_list:
+            return None, None
+
+        values = []
+        for item in data_list:
+            v = getattr(item, attr, None)
+            if v is not None and v != 0:
+                case = getattr(item, 'output_case', None) or getattr(item, 'load_case', '')
+                values.append((v, case))
+
+        if not values:
+            return None, None
+
+        if stat_type == "abs_max":
+            result = max(values, key=lambda x: abs(x[0]))
+            return abs(result[0]), result[1]
+        elif stat_type == "max":
+            result = max(values, key=lambda x: x[0])
+        elif stat_type == "min":
+            result = min(values, key=lambda x: x[0])
+        else:
+            result = max(values, key=lambda x: abs(x[0]))
+            return abs(result[0]), result[1]
+
+        return result[0], result[1]
+
+    def _resolve_source_value(self, source_text):
+        """根据数据来源文本解析出数值
+
+        Returns:
+            float or None
+        """
+        # Frame 内力映射
+        frame_attr_map = {
+            "Frame内力 - 最大M3": "m3",
+            "Frame内力 - 最大M2": "m2",
+            "Frame内力 - 最大V2": "v2",
+            "Frame内力 - 最大V3": "v3",
+            "Frame内力 - 最大P": "p",
+            "Frame内力 - 最大T": "t",
+        }
+        # Joint 荷载映射
+        joint_load_attr_map = {
+            "Joint荷载 - 最大Fx": "f1",
+            "Joint荷载 - 最大Fy": "f2",
+            "Joint荷载 - 最大Fz": "f3",
+            "Joint荷载 - 最大Mx": "m1",
+            "Joint荷载 - 最大My": "m2",
+            "Joint荷载 - 最大Mz": "m3",
+        }
+        # Joint 反力映射
+        joint_react_attr_map = {
+            "Joint反力 - 最大Fx": "f1",
+            "Joint反力 - 最大Fy": "f2",
+            "Joint反力 - 最大Fz": "f3",
+            "Joint反力 - 最大Mx": "m1",
+            "Joint反力 - 最大My": "m2",
+            "Joint反力 - 最大Mz": "m3",
+        }
+
+        # 项目信息映射
+        project_info_attr_map = {
+            "项目信息 - 项目名称": self.project_name_edit.text,
+            "项目信息 - 版本号": self.version_edit.text,
+            "项目信息 - 设计人员": self.designer_edit.text,
+            "项目信息 - 校核人员": self.checker_edit.text,
+            "项目信息 - 日期": self.date_edit.text,
+            "项目信息 - 规范": self.specification_edit.toPlainText,
+            "项目信息 - 备注": self.description_edit.toPlainText,
+        }
+
+        if source_text in project_info_attr_map:
+            val = project_info_attr_map[source_text]()
+            return val if val else None
+
+        if source_text in frame_attr_map:
+            val, _ = self._get_force_stat(self.frame_forces, frame_attr_map[source_text])
+            return val
+        elif source_text in joint_load_attr_map:
+            val, _ = self._get_force_stat(self.joint_loads, joint_load_attr_map[source_text])
+            return val
+        elif source_text in joint_react_attr_map:
+            val, _ = self._get_force_stat(self.node_forces, joint_react_attr_map[source_text])
+            return val
+
+        return None
+
+    def _auto_map_variables(self):
+        """根据变量名称自动匹配内力数据"""
+        if not self.frame_forces and not self.node_forces and not self.joint_loads:
+            QMessageBox.warning(self, "提示", "请先提取内力数据。")
+            return
+
+        # 变量别名到数据来源的自动映射规则
+        auto_map_rules = {
+            "Mmajor": "Frame内力 - 最大M3",
+            "Mminor": "Frame内力 - 最大M2",
+            "Vmajor": "Frame内力 - 最大V2",
+            "Vminor": "Frame内力 - 最大V3",
+            "Tmax": "Frame内力 - 最大T",
+        }
+
+        # 项目信息变量别名到数据来源下拉框选项的映射
+        project_info_source_map = {
+            "Project_Name": "项目信息 - 项目名称",
+            "Ver": "项目信息 - 版本号",
+            "Reviser": "项目信息 - 校核人员",
+            "Rev_Date": "项目信息 - 日期",
+            "Code": "项目信息 - 规范",
+            "Approver": "项目信息 - 设计人员",
+        }
+
+        mapped_count = 0
+
+        for i in range(self.mathcad_inputs_table.rowCount()):
+            alias = self.mathcad_inputs_table.item(i, 0).text()
+            combo = self.input_source_combos[i] if i < len(self.input_source_combos) else None
+
+            # 先检查项目信息映射
+            if alias in project_info_source_map and combo:
+                target_source = project_info_source_map[alias]
+                idx = combo.findText(target_source)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+                    val = self._resolve_source_value(target_source)
+                    if val is not None:
+                        self.mathcad_inputs_table.setItem(i, 3, QTableWidgetItem(str(val)))
+                        mapped_count += 1
+                continue
+
+            # 再检查内力数据映射
+            if alias in auto_map_rules and combo:
+                target_source = auto_map_rules[alias]
+                idx = combo.findText(target_source)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+                    val = self._resolve_source_value(target_source)
+                    if val is not None:
+                        self.mathcad_inputs_table.setItem(i, 3, QTableWidgetItem(f"{val:.2f}"))
+                        mapped_count += 1
+
+        self.statusBar().showMessage(f"自动映射完成: {mapped_count} 个变量已匹配")
+
+    def _clear_variable_mapping(self):
+        """清除所有变量映射"""
+        for i in range(self.mathcad_inputs_table.rowCount()):
+            combo = self.input_source_combos[i] if i < len(self.input_source_combos) else None
+            if combo:
+                combo.setCurrentIndex(0)  # 重置为"手动输入"
+            self.mathcad_inputs_table.setItem(i, 3, QTableWidgetItem(""))
+        # 清除锁定状态
+        self.locked_values.clear()
+        self.unlock_btn.setEnabled(False)
+
+    def _apply_mapped_values(self):
+        """根据当前数据来源选择，计算并填入数值（已锁定的变量跳过）"""
+        applied_count = 0
+        skipped_count = 0
+
+        for i in range(self.mathcad_inputs_table.rowCount()):
+            alias = self.mathcad_inputs_table.item(i, 0).text()
+            combo = self.input_source_combos[i] if i < len(self.input_source_combos) else None
+            if not combo:
+                continue
+
+            # 检查是否已锁定
+            if alias in self.locked_values:
+                skipped_count += 1
+                continue
+
+            source = combo.currentText()
+            if source == "手动输入":
+                continue
+
+            val = self._resolve_source_value(source)
+            if val is not None:
+                if isinstance(val, float):
+                    self.mathcad_inputs_table.setItem(i, 3, QTableWidgetItem(f"{val:.2f}"))
+                else:
+                    self.mathcad_inputs_table.setItem(i, 3, QTableWidgetItem(str(val)))
+                # 锁定该变量
+                self.locked_values.add(alias)
+                applied_count += 1
+
+        # 更新解锁按钮状态
+        self.unlock_btn.setEnabled(len(self.locked_values) > 0)
+
+        msg = f"已应用 {applied_count} 个数值"
+        if skipped_count > 0:
+            msg += f"，跳过 {skipped_count} 个已锁定"
+        self.statusBar().showMessage(msg)
+
+    def _unlock_all_values(self):
+        """解锁所有已锁定的数值"""
+        self.locked_values.clear()
+        self.unlock_btn.setEnabled(False)
+        self.statusBar().showMessage("已解锁全部数值，可以重新录入")
+
     def _calculate_mathcad(self):
         if self.mathcad.calculate():
-            for i in range(self.mathcad_outputs_table.rowCount()):
-                alias = self.mathcad_outputs_table.item(i, 0).text()
-                value = self.mathcad.get_real_output(alias)
-                if value is not None:
-                    self.mathcad_outputs_table.setItem(i, 1, QTableWidgetItem(str(value)))
+            self._refresh_mathcad_outputs()
             QMessageBox.information(self, "成功", "Mathcad 计算完成。")
         else:
             QMessageBox.warning(self, "错误", "Mathcad 计算失败。")
 
-    def _update_report_preview(self):
-        preview_text = "=" * 60 + "\n"
-        preview_text += "内力报告\n"
-        preview_text += "=" * 60 + "\n\n"
+    def _refresh_mathcad_outputs(self):
+        """刷新 Mathcad 输出变量结果"""
+        if not self.mathcad.worksheet:
+            QMessageBox.warning(self, "错误", "请先连接 Mathcad 并打开模板。")
+            return
 
-        if self.frame_forces:
-            preview_text += "Frame 内力:\n"
-            preview_text += "-" * 60 + "\n"
-            for force in self.frame_forces[:20]:
-                preview_text += f"杆件: {force.element_label} (ID: {force.element_id})\n"
-                preview_text += f"  截面: {force.section_name}\n"
-                preview_text += f"  荷载工况: {force.load_case}\n"
-                preview_text += f"  轴力: {force.axial:.4f} kN\n"
-                preview_text += f"  剪力2: {force.shear2:.4f} kN\n"
-                preview_text += f"  剪力3: {force.shear3:.4f} kN\n"
-                preview_text += f"  扭矩: {force.torsion:.4f} kN·m\n"
-                preview_text += f"  弯矩2: {force.moment2:.4f} kN·m\n"
-                preview_text += f"  弯矩3: {force.moment3:.4f} kN·m\n"
-                preview_text += "-" * 40 + "\n"
-            if len(self.frame_forces) > 20:
-                preview_text += f"  ... (共 {len(self.frame_forces)} 条)\n"
-            preview_text += "\n"
+        if not hasattr(self, 'output_aliases') or not self.output_aliases:
+            return
 
-        if self.joint_forces:
-            preview_text += "Joint 反力:\n"
-            preview_text += "-" * 60 + "\n"
-            for force in self.joint_forces[:20]:
-                preview_text += f"节点: {force.node_label} (ID: {force.node_id})\n"
-                preview_text += f"  荷载工况: {force.load_case}\n"
-                preview_text += f"  Fx = {force.fx:.4f} kN\n"
-                preview_text += f"  Fy = {force.fy:.4f} kN\n"
-                preview_text += f"  Fz = {force.fz:.4f} kN\n"
-                preview_text += f"  Mx = {force.mx:.4f} kN·m\n"
-                preview_text += f"  My = {force.my:.4f} kN·m\n"
-                preview_text += f"  Mz = {force.mz:.4f} kN·m\n"
-                preview_text += "-" * 40 + "\n"
-            if len(self.joint_forces) > 20:
-                preview_text += f"  ... (共 {len(self.joint_forces)} 条)\n"
-            preview_text += "\n"
+        success_count = 0
+        fail_count = 0
 
-        if self.joint_loads:
-            preview_text += "Joint 荷载:\n"
-            preview_text += "-" * 60 + "\n"
-            for load in self.joint_loads[:20]:
-                preview_text += f"节点: {load.joint}\n"
-                preview_text += f"  荷载工况: {load.load_case}\n"
-                preview_text += f"  坐标系: {load.coord_sys}\n"
-                preview_text += f"  Fx = {load.fx:.4f} kN\n"
-                preview_text += f"  Fy = {load.fy:.4f} kN\n"
-                preview_text += f"  Fz = {load.fz:.4f} kN\n"
-                preview_text += f"  Mx = {load.mx:.4f} kN·m\n"
-                preview_text += f"  My = {load.my:.4f} kN·m\n"
-                preview_text += f"  Mz = {load.mz:.4f} kN·m\n"
-                preview_text += "-" * 40 + "\n"
-            if len(self.joint_loads) > 20:
-                preview_text += f"  ... (共 {len(self.joint_loads)} 条)\n"
-            preview_text += "\n"
+        for i, alias in enumerate(self.output_aliases):
+            value = self.mathcad.get_real_output(alias)
+            if value is not None:
+                self.mathcad_outputs_table.setItem(i, 2, QTableWidgetItem(f"{value:.6f}"))
+                success_count += 1
+            else:
+                str_value = self.mathcad.get_string_output(alias)
+                if str_value is not None:
+                    self.mathcad_outputs_table.setItem(i, 2, QTableWidgetItem(str_value))
+                    success_count += 1
+                else:
+                    self.mathcad_outputs_table.setItem(i, 2, QTableWidgetItem("错误"))
+                    fail_count += 1
 
-        if not self.frame_forces and not self.joint_forces and not self.node_forces and not self.joint_loads:
-            preview_text += "暂无内力数据，请先提取。\n"
-
-        self.report_preview.setText(preview_text)
+        self.statusBar().showMessage(f"结果刷新完成 - 成功: {success_count}, 失败: {fail_count}")
 
     def _generate_report(self):
+        """生成报告：复制计算完成的 Mathcad 模板到输出路径"""
         self._collect_project_info()
-        self._update_report_preview()
-        self.progress_bar.setValue(100)
-        self.statusBar().showMessage("报告已生成")
-        QMessageBox.information(self, "成功", "报告已生成。")
+
+        # 检查 Mathcad 模板路径
+        template_path = self.mathcad_template_edit.text()
+        if not template_path or not os.path.exists(template_path):
+            QMessageBox.warning(self, "错误", "请先选择 Mathcad 模板文件。")
+            return
+
+        # 确定输出目录：导出数据文件夹/report
+        export_path = self.sap_export_path_edit.text()
+        if not export_path:
+            QMessageBox.warning(self, "错误", "请先设置 SAP2000 导出数据文件夹路径。")
+            return
+
+        report_dir = os.path.join(export_path, "report")
+        os.makedirs(report_dir, exist_ok=True)
+
+        # 生成报告文件名：项目名称_日期_版本_Joint calculation report.mcdx
+        project_name = self.project_name_edit.text() or "Unnamed"
+        date_str = self.date_edit.text() or QDate.currentDate().toString("yyyy-MM-dd")
+        version_str = self.version_edit.text() or "v1"
+        report_filename = f"{project_name}_{date_str}_{version_str}_Joint calculation report.mcdx"
+        report_path = os.path.join(report_dir, report_filename)
+
+        # 复制 Mathcad 模板文件
+        import shutil
+        try:
+            shutil.copy2(template_path, report_path)
+            self.progress_bar.setValue(100)
+            self.report_status_label.setText(f"报告已生成: {report_path}")
+            self.report_status_label.setStyleSheet("color: #2e7d32;")
+            self.statusBar().showMessage("报告已生成")
+            QMessageBox.information(self, "成功",
+                f"报告已生成:\n{report_path}")
+        except Exception as e:
+            self.report_status_label.setText(f"生成失败: {e}")
+            self.report_status_label.setStyleSheet("color: #d32f2f;")
+            QMessageBox.warning(self, "错误", f"生成报告失败:\n{e}")
 
     def _export_pdf(self):
+        """导出 PDF：从 Mathcad 直接导出"""
         self._collect_project_info()
         if not self.mathcad.worksheet:
             QMessageBox.warning(self, "错误", "请先连接 Mathcad 并更新数据。")
             return
 
-        output_dir = self.output_path_edit.text()
-        if not output_dir:
-            QMessageBox.warning(self, "错误", "请选择输出路径。")
+        # 确定输出目录
+        export_path = self.sap_export_path_edit.text()
+        if not export_path:
+            QMessageBox.warning(self, "错误", "请先设置 SAP2000 导出数据文件夹路径。")
             return
 
-        project_name = self.project_name_edit.text() or "report"
-        pdf_path = f"{output_dir}/{project_name}.pdf"
+        report_dir = os.path.join(export_path, "report")
+        os.makedirs(report_dir, exist_ok=True)
+
+        project_name = self.project_name_edit.text() or "Unnamed"
+        date_str = self.date_edit.text() or QDate.currentDate().toString("yyyy-MM-dd")
+        version_str = self.version_edit.text() or "v1"
+        pdf_filename = f"{project_name}_{date_str}_{version_str}_Joint calculation report.pdf"
+        pdf_path = os.path.join(report_dir, pdf_filename)
 
         if self.mathcad.save_as_pdf(pdf_path):
+            self.report_status_label.setText(f"PDF 已导出: {pdf_path}")
+            self.report_status_label.setStyleSheet("color: #2e7d32;")
             QMessageBox.information(self, "成功", f"PDF 已导出到:\n{pdf_path}")
         else:
             QMessageBox.warning(self, "错误", "导出 PDF 失败。")
 
     def _collect_project_info(self):
         self.project_info.project_name = self.project_name_edit.text()
-        self.project_info.project_code = self.project_code_edit.text()
-        self.project_info.location = self.location_edit.text()
+        self.project_info.version = self.version_edit.text()
         self.project_info.designer = self.designer_edit.text()
         self.project_info.checker = self.checker_edit.text()
-        self.project_info.approver = self.approver_edit.text()
         self.project_info.date = self.date_edit.text()
+        self.project_info.specification = self.specification_edit.toPlainText()
         self.project_info.description = self.description_edit.toPlainText()
         self.project_info.sap2000_model_path = self.sap_model_path_edit.text()
         self.project_info.sap2000_export_path = self.sap_export_path_edit.text()

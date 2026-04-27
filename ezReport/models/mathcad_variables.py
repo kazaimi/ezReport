@@ -17,11 +17,12 @@ Mathcad 模板变量列表（从模板中自动提取）:
   10. Vminor - 次要剪力
   11. Tmax - 最大扭矩
   12. FSNOWMAX - 最大雪荷载
-  13. FWINDDMAX - 最大风荷载（顺风）
-  14. VWINDDMAX - 最大风剪力（顺风）
-  15. MWINDDMAX - 最大风弯矩（顺风）
-  16. FWINDUMAX - 最大风荷载（上拔）
-  17. VWINDUMAX - 最大风剪力（上拔）
+  13. FWINDDMAX - 最大风荷载（风压）
+  14. VWINDDMAX - 最大风剪力（风压）
+  15. MWINDDMAX - 最大风弯矩（风压）
+  16. FWINDUMAX - 最大风荷载（风吸）
+  17. VWINDUMAX - 最大风剪力（风吸）
+  18. MWINDUMAX - 最大风弯矩（风吸）
   18. FDEADMAX - 最大自重荷载
 
 - 输出变量 (16 个):
@@ -118,7 +119,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Major Moment",
         var_type=VariableType.INPUT,
         description="主要方向弯矩",
-        units="kN·m"
+        units="N*mm"
     ),
     TemplateVariable(
         mathcad_alias="Mminor",
@@ -126,7 +127,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Minor Moment",
         var_type=VariableType.INPUT,
         description="次要方向弯矩",
-        units="kN·m"
+        units="N*mm"
     ),
     TemplateVariable(
         mathcad_alias="Vmajor",
@@ -134,7 +135,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Major Shear",
         var_type=VariableType.INPUT,
         description="主要方向剪力",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="Vminor",
@@ -142,7 +143,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Minor Shear",
         var_type=VariableType.INPUT,
         description="次要方向剪力",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="Tmax",
@@ -150,7 +151,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Maximum Torque",
         var_type=VariableType.INPUT,
         description="最大扭矩",
-        units="kN·m"
+        units="N*mm"
     ),
     TemplateVariable(
         mathcad_alias="FSNOWMAX",
@@ -158,47 +159,55 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Maximum Snow Load",
         var_type=VariableType.INPUT,
         description="最大雪荷载",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="FWINDDMAX",
-        chinese_name="最大风荷载（顺风）",
-        english_name="Maximum Wind Load (Downwind)",
+        chinese_name="最大风荷载（风压）",
+        english_name="Maximum Wind Load (Downforce)",
         var_type=VariableType.INPUT,
-        description="最大风荷载（顺风方向）",
-        units="kN"
+        description="最大风荷载（风压状态）",
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="VWINDDMAX",
-        chinese_name="最大风剪力（顺风）",
-        english_name="Maximum Wind Shear (Downwind)",
+        chinese_name="最大风剪力（风压）",
+        english_name="Maximum Wind Shear (Downforce)",
         var_type=VariableType.INPUT,
-        description="最大风剪力（顺风方向）",
-        units="kN"
+        description="最大风剪力（风压状态）",
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="MWINDDMAX",
-        chinese_name="最大风弯矩（顺风）",
-        english_name="Maximum Wind Moment (Downwind)",
+        chinese_name="最大风弯矩（风压）",
+        english_name="Maximum Wind Moment (Downforce)",
         var_type=VariableType.INPUT,
-        description="最大风弯矩（顺风方向）",
-        units="kN·m"
+        description="最大风弯矩（风压状态）",
+        units="N*mm"
     ),
     TemplateVariable(
         mathcad_alias="FWINDUMAX",
-        chinese_name="最大风荷载（上拔）",
+        chinese_name="最大风荷载（风吸）",
         english_name="Maximum Wind Load (Uplift)",
         var_type=VariableType.INPUT,
-        description="最大风荷载（上拔方向）",
-        units="kN"
+        description="最大风荷载（风吸状态）",
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="VWINDUMAX",
-        chinese_name="最大风剪力（上拔）",
+        chinese_name="最大风剪力（风吸）",
         english_name="Maximum Wind Shear (Uplift)",
         var_type=VariableType.INPUT,
-        description="最大风剪力（上拔方向）",
-        units="kN"
+        description="最大风剪力（风吸状态）",
+        units="N"
+    ),
+    TemplateVariable(
+        mathcad_alias="MWINDUMAX",
+        chinese_name="最大风弯矩（风吸）",
+        english_name="Maximum Wind Moment (Uplift)",
+        var_type=VariableType.INPUT,
+        description="最大风弯矩（风吸状态）",
+        units="N*mm"
     ),
     TemplateVariable(
         mathcad_alias="FDEADMAX",
@@ -206,7 +215,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Maximum Dead Load",
         var_type=VariableType.INPUT,
         description="最大自重荷载",
-        units="kN"
+        units="N"
     ),
     
     # 输出变量 - 计算结果
@@ -216,7 +225,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Shear Capacity",
         var_type=VariableType.OUTPUT,
         description="螺栓抗剪承载力",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="ThbolttR",
@@ -224,7 +233,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Tensile Capacity",
         var_type=VariableType.OUTPUT,
         description="螺栓抗拉承载力",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="ThboltCOMR1",
@@ -232,7 +241,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Combined Capacity 1",
         var_type=VariableType.OUTPUT,
         description="螺栓组合承载力（组合 1）",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="ThboltCOMR2",
@@ -240,7 +249,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Combined Capacity 2",
         var_type=VariableType.OUTPUT,
         description="螺栓组合承载力（组合 2）",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="FaboltvR",
@@ -248,7 +257,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Shear Allowable",
         var_type=VariableType.OUTPUT,
         description="螺栓抗剪容许值",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="FaboltTR",
@@ -256,7 +265,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Tensile Allowable",
         var_type=VariableType.OUTPUT,
         description="螺栓抗拉容许值",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="FaboltCOMR1",
@@ -264,7 +273,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Combined Allowable 1",
         var_type=VariableType.OUTPUT,
         description="螺栓组合容许值（组合 1）",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="FaboltCOMR2",
@@ -272,7 +281,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Bolt Combined Allowable 2",
         var_type=VariableType.OUTPUT,
         description="螺栓组合容许值（组合 2）",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="BasemetalbR1",
@@ -280,7 +289,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Base Metal Shear Capacity 1",
         var_type=VariableType.OUTPUT,
         description="基材抗剪承载力（组合 1）",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="BasemetalbR2",
@@ -288,7 +297,7 @@ MATHCAD_TEMPLATE_VARIABLES: List[TemplateVariable] = [
         english_name="Base Metal Shear Capacity 2",
         var_type=VariableType.OUTPUT,
         description="基材抗剪承载力（组合 2）",
-        units="kN"
+        units="N"
     ),
     TemplateVariable(
         mathcad_alias="Emin",
@@ -400,6 +409,7 @@ INTERNAL_VARIABLE_MAPPING: Dict[str, str] = {
     "wind_moment_downwind": "MWINDDMAX",
     "wind_load_uplift": "FWINDUMAX",
     "wind_shear_uplift": "VWINDUMAX",
+    "wind_moment_uplift": "MWINDUMAX",
     "dead_load": "FDEADMAX",
     
     # 计算结果

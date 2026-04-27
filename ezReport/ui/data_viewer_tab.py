@@ -9,6 +9,24 @@ from typing import List, Any
 from ezReport.models.data_types import FrameForce, JointLoad
 
 
+class NumericSortProxyModel(QSortFilterProxyModel):
+    """支持数值排序的代理模型"""
+    def lessThan(self, left: QModelIndex, right: QModelIndex) -> bool:
+        left_data = self.sourceModel().data(left, Qt.DisplayRole)
+        right_data = self.sourceModel().data(right, Qt.DisplayRole)
+
+        # 尝试数值比较
+        try:
+            left_num = float(str(left_data))
+            right_num = float(str(right_data))
+            return left_num < right_num
+        except (ValueError, TypeError):
+            pass
+
+        # 回退到字符串比较
+        return super().lessThan(left, right)
+
+
 class FrameForceTableModel(QAbstractTableModel):
     """Frame 内力表格模型"""
     def __init__(self, data: List[FrameForce] = None):
@@ -121,7 +139,7 @@ class ForcesDataViewer(QWidget):
         # 顶部工具栏
         tool_layout = QHBoxLayout()
 
-        self.title_label = QLabel("提取数据洗牌池 (极速检视)")
+        self.title_label = QLabel("数据池")
         self.title_label.setStyleSheet("font-size: 16px; font-weight: bold; color: #2c3e50;")
         tool_layout.addWidget(self.title_label)
 
@@ -144,14 +162,14 @@ class ForcesDataViewer(QWidget):
 
         # Frame 内力模型
         self.frame_source_model = FrameForceTableModel()
-        self.frame_proxy_model = QSortFilterProxyModel()
+        self.frame_proxy_model = NumericSortProxyModel()
         self.frame_proxy_model.setSourceModel(self.frame_source_model)
         self.frame_proxy_model.setFilterKeyColumn(-1)
         self.frame_proxy_model.setFilterCaseSensitivity(Qt.CaseInsensitive)
 
         # Joint 荷载模型
         self.joint_source_model = JointLoadTableModel()
-        self.joint_proxy_model = QSortFilterProxyModel()
+        self.joint_proxy_model = NumericSortProxyModel()
         self.joint_proxy_model.setSourceModel(self.joint_source_model)
         self.joint_proxy_model.setFilterKeyColumn(-1)
         self.joint_proxy_model.setFilterCaseSensitivity(Qt.CaseInsensitive)

@@ -79,21 +79,25 @@ class SAP2000GroupExtractor:
         Returns:
             JointLoad 列表
         """
-        # 收集所有需要查询的节点
-        all_joints = set()
+        # 首先按 Group 选择收集节点
+        group_joints = set()
 
         for selection in group_selections:
             if 'Joint' in selection.element_types:
                 # 方法1: 从 Group 中的 Frame 端点获取节点
                 frame_joints = self.get_joints_for_group(selection.group_name)
                 if frame_joints:
-                    all_joints.update(frame_joints)
+                    group_joints.update(frame_joints)
                     print(f"Group '{selection.group_name}': 从 Frame 端点获取 {len(frame_joints)} 个节点")
 
-        # 如果有坐标筛选，使用筛选结果
+        # 如果有坐标筛选，与 Group 结果取交集
         if filtered_joints is not None:
-            all_joints = set(filtered_joints)
-            print(f"坐标筛选: 使用 {len(all_joints)} 个节点")
+            coord_joints = set(filtered_joints)
+            original_count = len(group_joints)
+            group_joints = group_joints.intersection(coord_joints)
+            print(f"Joint荷载 交集: Group {original_count} ∩ 坐标 {len(coord_joints)} = {len(group_joints)}")
+
+        all_joints = group_joints
 
         if not all_joints:
             print("没有找到任何节点")
@@ -134,40 +138,46 @@ class SAP2000GroupExtractor:
         all_frames = set()
         all_joints = set()
 
-        # 如果有坐标筛选，优先使用坐标筛选结果
+        # 首先按 Group 选择收集 Frame 和 Joint
+        for selection in group_selections:
+            objects = self.sap.get_objects_in_group(selection.group_name)
+            print(f"Group '{selection.group_name}': Frame={len(objects['Frame'])}, Joint={len(objects['Joint'])}")
+
+            if 'Frame' in selection.element_types:
+                all_frames.update(objects['Frame'])
+
+            if 'Joint' in selection.element_types:
+                # 如果 Group 中有 Joint 对象，直接使用
+                if objects['Joint']:
+                    all_joints.update(objects['Joint'])
+
+        # 如果启用了 Joint 提取但没有从 Group 获取到 Joint，则从 Frame 端点获取
+        if group_selections and 'Joint' in group_selections[0].element_types:
+            if not all_joints and all_frames:
+                print(f"Group 中没有 Joint 对象，尝试从 {len(all_frames)} 个 Frame 的端点获取节点...")
+                frame_joints = self.sap.get_joints_for_frames(list(all_frames))
+                if frame_joints:
+                    all_joints.update(frame_joints)
+                    print(f"从 Frame 端点获取到 {len(all_joints)} 个节点")
+
+        # 如果有坐标筛选，与 Group 结果取交集
         if filtered_joints is not None:
             print(f"坐标查找: 找到 {len(filtered_joints)} 个节点")
 
-            # 根据节点找到相连的 Frame
-            connected_frames = self.sap.get_frames_for_joints(filtered_joints)
-            if connected_frames:
-                all_frames.update(connected_frames)
-                print(f"从节点找到相连的 Frame: {len(connected_frames)} 个")
+            # 坐标筛选的节点集合
+            coord_joints = set(filtered_joints)
 
-            # 节点也加入查询列表
-            all_joints.update(filtered_joints)
-        else:
-            # 没有坐标筛选，使用 Group 选择
-            for selection in group_selections:
-                objects = self.sap.get_objects_in_group(selection.group_name)
-                print(f"Group '{selection.group_name}': Frame={len(objects['Frame'])}, Joint={len(objects['Joint'])}")
+            # 与 Group 的 Joint 取交集
+            original_joint_count = len(all_joints)
+            all_joints = all_joints.intersection(coord_joints)
+            print(f"Joint 交集: Group {original_joint_count} ∩ 坐标 {len(coord_joints)} = {len(all_joints)}")
 
-                if 'Frame' in selection.element_types:
-                    all_frames.update(objects['Frame'])
-
-                if 'Joint' in selection.element_types:
-                    # 如果 Group 中有 Joint 对象，直接使用
-                    if objects['Joint']:
-                        all_joints.update(objects['Joint'])
-
-            # 如果启用了 Joint 提取但没有从 Group 获取到 Joint，则从 Frame 端点获取
-            if group_selections and 'Joint' in group_selections[0].element_types:
-                if not all_joints and all_frames:
-                    print(f"Group 中没有 Joint 对象，尝试从 {len(all_frames)} 个 Frame 的端点获取节点...")
-                    frame_joints = self.sap.get_joints_for_frames(list(all_frames))
-                    if frame_joints:
-                        all_joints.update(frame_joints)
-                        print(f"从 Frame 端点获取到 {len(all_joints)} 个节点")
+            # 根据坐标筛选后的节点找到相连的 Frame，与 Group 的 Frame 取交集
+            if all_frames:
+                connected_frames = set(self.sap.get_frames_for_joints(list(coord_joints)))
+                original_frame_count = len(all_frames)
+                all_frames = all_frames.intersection(connected_frames)
+                print(f"Frame 交集: Group {original_frame_count} ∩ 坐标相关 {len(connected_frames)} = {len(all_frames)}")
 
         print(f"总计: Frame={len(all_frames)}, Joint={len(all_joints)}, LoadCases={len(load_cases)}")
 

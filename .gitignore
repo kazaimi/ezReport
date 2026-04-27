@@ -1,0 +1,39 @@
+# Bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# PyInstaller
+build/
+dist/
+*.spec
+
+# IDE
+.vscode/
+.idea/
+
+# SAP2000 binary files
+*.sdb
+*.sbk
+*.$2k
+*.msh
+*.OUT
+*.LOG
+*.Y
+*.Y$$
+*.Y_
+*.Y_1
+*.ico
+
+# Test output directories
+test_output*/
+test_final/
+test_worker_output*/
+test_quick/
+PvModel-basic - extraction results/
+01/
+02/
+
+# OS files
+.DS_Store
+Thumbs.db
