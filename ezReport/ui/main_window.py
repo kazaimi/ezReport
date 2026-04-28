@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                                QHeaderView, QStyledItemDelegate, QStyleOptionViewItem,
                                QDialog)
 from PySide6.QtCore import Qt, QThread, Signal, QDate, QTimer
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon, QAction
 from typing import Optional, List
 
 from ezReport.core.sap2000_csv_parser import SAP2000CSVParser
@@ -102,17 +102,13 @@ class FileExportWorker(QThread):
         self.success = False
 
     def run(self):
-        import subprocess
-
         logger.debug("[Worker] run() started")
-
         frozen = getattr(sys, 'frozen', False)
 
         if frozen:
-            # PyInstaller 打包模式：无法用 sys.executable 启动子进程脚本
-            # （sys.executable 指向 ezReport.exe 自身）
-            # 直接在当前线程中调用导出函数
-            self._run_in_process()
+            # PyInstaller 打包模式：spawn exe 自身作为子进程执行导出
+            # 避免 COM 与 Qt 主线程冲突
+            self._run_subprocess_frozen()
         else:
             # 开发模式：通过 subprocess 启动独立脚本，避免 COM 线程冲突
             self._run_subprocess()
@@ -216,129 +212,102 @@ class FileExportWorker(QThread):
                     pass
             self._emit_signals()
 
-    def _run_in_process(self):
-        """打包模式下：直接在当前 QThread 中调用导出逻辑
+    def _run_subprocess_frozen(self):
+        """打包模式下：spawn exe 自身作为子进程执行导出
 
-        通过队列实现实时进度：在子线程中运行导出逻辑，将输出行逐条放入队列，
-        主线程读取队列并发射进度信号。
+        通过 sys.executable（exe 自身） + --export-worker 参数启动独立子进程，
+        实现和开发模式相同的进程隔离效果，彻底避免 COM 与 Qt 线程冲突。
         """
-        logger.debug("[Worker] Running export in-process (PyInstaller mode)")
+        import subprocess
         import threading
-        import queue
-        import time
-        import logging
 
-        # 将异常同时写入日志文件，方便打包后排查
-        log_path = os.path.join(os.path.dirname(self.output_dir), "ezReport_export_error.log")
+        process = None
+        kill_timer = None
+        PROCESS_TIMEOUT = 600  # 子进程总体超时 10 分钟
+
         try:
-            logging.basicConfig(filename=log_path, level=logging.ERROR,
-                                format='%(asctime)s %(message)s')
-            logging.error("=== 开始导出 (frozen 模式) ===")
-            logging.error(f"模型路径: {self.model_path}")
-            logging.error(f"输出目录: {self.output_dir}")
-        except:
-            pass
+            cmd = [sys.executable, "--export-worker", self.model_path, self.output_dir]
+            logger.debug("[Worker] Spawning frozen subprocess: %s", cmd)
 
-        output_queue = queue.Queue()
-        export_error = [None]  # 用 list 包裹以便在闭包中赋值
+            process = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                bufsize=1
+            )
 
-        class QueueWriter:
-            """替换 sys.stdout，将每一行输出放入队列"""
-            def __init__(self, q):
-                self._q = q
-                self._buf = []
+            logger.debug("[Worker] Frozen subprocess started, pid=%s", process.pid)
 
-            def write(self, s):
-                self._buf.append(s)
-                if '\n' in s:
-                    line = ''.join(self._buf).rstrip('\n')
-                    self._buf.clear()
-                    if line:
-                        self._q.put(line)
+            def _kill_process():
+                if process.poll() is None:
+                    logger.error("[Worker] Frozen subprocess timed out, killing...")
+                    try:
+                        process.kill()
+                    except:
+                        pass
 
-            def flush(self):
-                if self._buf:
-                    line = ''.join(self._buf).rstrip('\n')
-                    self._buf.clear()
-                    if line:
-                        self._q.put(line)
+            kill_timer = threading.Timer(PROCESS_TIMEOUT, _kill_process)
+            kill_timer.start()
 
-        def run_export():
-            """在子线程中运行导出"""
-            old_stdout = sys.stdout
-            try:
-                from ezReport.core.sap2000_export_worker import export_data
-                sys.stdout = QueueWriter(output_queue)
+            import queue
+            line_queue = queue.Queue()
 
-                # 尝试在子线程中初始化 COM（STA 模式，SAP2000 期望的单元模型）
-                # 这解决 PyInstaller 打包后 comtypes 在同进程线程中的兼容性问题
-                import pythoncom
+            def _read_stdout():
                 try:
-                    pythoncom.CoInitialize()  # 初始化为 STA
-                    logging.error("COM 已初始化为 STA")
-                except Exception as com_init_err:
-                    logging.error(f"COM 初始化 (pythoncom) 失败: {com_init_err}")
+                    for line in iter(process.stdout.readline, ''):
+                        line_queue.put(line)
+                finally:
+                    line_queue.put(None)
 
-                export_data(self.model_path, self.output_dir)
-            except Exception as e:
-                import traceback
-                tb = traceback.format_exc()
-                export_error[0] = f"{str(e)}\n{tb}"
-                logging.error(f"导出线程异常: {export_error[0]}")
-            finally:
+            reader_thread = threading.Thread(target=_read_stdout, daemon=True)
+            reader_thread.start()
+
+            while True:
                 try:
-                    pythoncom.CoUninitialize()
+                    line = line_queue.get(timeout=1)
+                except queue.Empty:
+                    if process.poll() is not None:
+                        break
+                    continue
+
+                if line is None:
+                    break
+                line = line.strip()
+                if not line:
+                    continue
+
+                try:
+                    data = json.loads(line)
+                    self._handle_worker_message(data)
+                except json.JSONDecodeError:
+                    self.progress_msg.emit(line)
+
+            return_code = process.wait(timeout=10)
+            self._finalize_result(return_code)
+
+        except subprocess.TimeoutExpired:
+            logger.error("[Worker] Frozen subprocess wait timed out")
+            self.error_info = "导出进程响应超时，已强制终止"
+        except Exception as e:
+            self.error_info = f"启动导出进程失败:\n\n{str(e)}"
+            logger.debug("[Worker] Frozen subprocess exception: %s", e)
+        finally:
+            if kill_timer:
+                kill_timer.cancel()
+            if process:
+                try:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
                 except:
                     pass
-                sys.stdout = old_stdout
-                output_queue.put(None)  # 哨兵，表示结束
-
-        export_thread = threading.Thread(target=run_export, daemon=True)
-        export_thread.start()
-
-        export_start = time.time()
-        PROCESS_TIMEOUT = 600  # 10分钟总超时
-
-        # 从队列读取并实时发射信号
-        while True:
-            try:
-                line = output_queue.get(timeout=2)
-            except queue.Empty:
-                # 超时检查：线程是否还活着
-                if not export_thread.is_alive():
-                    break
-                # 总体超时检查
-                if time.time() - export_start > PROCESS_TIMEOUT:
-                    self.error_info = "导出超时（超过10分钟），请检查 SAP2000 是否响应正常"
-                    logger.error("[Worker] In-process export timed out")
-                    break
-                continue
-
-            if line is None:
-                break
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                data = json.loads(line)
-                self._handle_worker_message(data)
-            except json.JSONDecodeError:
-                self.progress_msg.emit(line)
-
-        export_thread.join(timeout=10)
-
-        if export_error[0]:
-            self.error_info = f"导出过程出错:\n\n{export_error[0]}"
-            logger.debug("[Worker] Exception: %s", export_error[0])
-
-        if not self.error_info and self.exported_files:
-            self.success = True
-            logger.debug("[Worker] In-process export succeeded")
-        elif not self.error_info:
-            self.error_info = "导出失败（未知错误）"
-            logger.debug("[Worker] In-process export failed: no files exported")
-
-        self._emit_signals()
+                try:
+                    process.stdout.close()
+                    process.stderr.close()
+                except:
+                    pass
+            self._emit_signals()
 
     def _handle_worker_message(self, data):
         """处理工作线程的消息"""
@@ -601,8 +570,16 @@ class DBLoaderWorker(QThread):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("ezReport - SAP2000 to Mathcad Report Generator")
+        self.setWindowTitle("ezReport v1.1 - SAP2000 to Mathcad Report Generator | by Alex Xu")
         self.setGeometry(100, 100, 1200, 800)
+
+        # 设置窗口图标
+        icon_path = self._get_asset_path('ezReport.ico')
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+
+        # 菜单栏
+        self._setup_menu_bar()
 
         self.project_info = ProjectInfo()
         self.sap_db: Optional[SAP2000CSVParser] = None
@@ -615,6 +592,40 @@ class MainWindow(QMainWindow):
         self.locked_values: set = set()  # 存储已锁定的变量别名
 
         self._init_ui()
+
+    @staticmethod
+    def _get_asset_path(filename: str) -> str:
+        """Get asset file path, works in both dev and PyInstaller frozen mode."""
+        if getattr(sys, 'frozen', False):
+            base = sys._MEIPASS
+        else:
+            base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        return os.path.join(base, 'ezReport', 'assets', filename)
+
+    def _setup_menu_bar(self):
+        """设置菜单栏"""
+        menubar = self.menuBar()
+
+        # 帮助菜单
+        help_menu = menubar.addMenu("帮助(&H)")
+
+        about_action = QAction("关于 ezReport(&A)", self)
+        about_action.triggered.connect(self._show_about_dialog)
+        help_menu.addAction(about_action)
+
+    def _show_about_dialog(self):
+        """显示关于对话框"""
+        QMessageBox.about(
+            self,
+            "关于 ezReport",
+            "<h3>ezReport v1.1.0</h3>"
+            "<p><b>SAP2000 内力提取与 Mathcad 报告生成工具</b></p>"
+            "<p>本软件用于从 SAP2000 结构分析模型中提取内力数据，"
+            "并自动生成 Mathcad Prime 计算报告。</p>"
+            "<hr>"
+            "<p>作者：<b>Alex Xu</b></p>"
+            "<p>Copyright &copy; 2025 Alex Xu. All rights reserved.</p>"
+        )
 
     def _init_ui(self):
         central_widget = QWidget()
@@ -631,7 +642,7 @@ class MainWindow(QMainWindow):
         self._create_mathcad_tab()
         self._create_report_tab()
 
-        self.statusBar().showMessage("Ready")
+        self.statusBar().showMessage("就绪 | ezReport v1.1 by Alex Xu")
 
     def _on_tab_changed(self, index):
         """Tab 切换时更新对应页面"""
@@ -1083,7 +1094,18 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "错误", f"模型文件不存在:\n{model_path}")
             return
 
-        # 在模型文件夹中创建 extraction results 文件夹
+        # 检测模型文件是否在临时目录中（企业微信/邮件附件等缓存目录）
+        import tempfile
+        temp_dir = os.path.realpath(tempfile.gettempdir())
+        model_abs = os.path.realpath(model_path)
+        if model_abs.startswith(temp_dir):
+            QMessageBox.warning(
+                self, "路径警告",
+                f"模型文件位于系统临时目录，可能导致导出失败:\n\n"
+                f"{model_path}\n\n"
+                f"请将 .sdb 文件复制到本地目录（如桌面或文档）后重新选择。"
+            )
+            return
         model_dir = os.path.dirname(model_path)
         model_name = os.path.splitext(os.path.basename(model_path))[0]
         output_dir = os.path.join(model_dir, f"{model_name} - extraction results")

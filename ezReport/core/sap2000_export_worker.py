@@ -75,7 +75,23 @@ def export_data(model_path: str, output_dir: str):
     progress(f"【步骤 2/7】打开模型: {os.path.basename(model_path)}")
     progress("  -> 正在加载模型文件...")
     if not sap.open_file(model_path):
-        error(f"无法打开模型文件: {model_path}\n\n请尝试:\n1. 手动启动 SAP2000\n2. 手动打开该模型\n3. 再次点击导出按钮")
+        import pathlib
+        p = pathlib.Path(model_path)
+        diag = ""
+        if not p.exists():
+            diag = f"文件已不存在（可能被清理或移动）"
+        elif p.suffix.lower() not in ('.sdb', '.sbk', '.s2k'):
+            diag = f"文件扩展名异常: {p.suffix or '(无)'}"
+        else:
+            diag = "SAP2000 无法读取该文件，可能路径含特殊字符或文件被占用"
+        error(
+            f"无法打开模型文件: {model_path}\n"
+            f"诊断: {diag}\n\n"
+            f"请尝试:\n"
+            f"1. 将 .sdb 文件复制到本地目录（如桌面），不要从企业微信/邮件的临时目录直接打开\n"
+            f"2. 手动启动 SAP2000 并尝试打开该模型\n"
+            f"3. 如果仍失败，请检查模型文件是否完整（未被截断）"
+        )
         sap.disconnect()
         return False
     progress("  -> 模型已打开")

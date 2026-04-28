@@ -6,11 +6,12 @@ __pycache__/
 # PyInstaller
 build/
 dist/
-*.spec
+# *.spec  # 不忽略，ezReport.spec 是构建配置需纳入版本管理
 
 # IDE
 .vscode/
 .idea/
+.claude/
 
 # SAP2000 binary files
 *.sdb
@@ -24,6 +25,8 @@ dist/
 *.Y_
 *.Y_1
 *.ico
+*.mcdx
+*.xlsm
 
 # Test output directories
 test_output*/

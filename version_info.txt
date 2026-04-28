@@ -6,8 +6,8 @@
 VSVersionInfo(
   ffi=FixedFileInfo(
     # filevers and prodvers should be always a tuple of four ints like (1, 0, 0, 0)
-    filevers=(1, 0, 0, 0),
-    prodvers=(1, 0, 0, 0)
+    filevers=(1, 1, 0, 0),
+    prodvers=(1, 1, 0, 0)
   ),
   kids=[
     StringFileInfo(
@@ -16,12 +16,12 @@ VSVersionInfo(
           '040904B0',
           [StringStruct('CompanyName', ''),
            StringStruct('FileDescription', 'ezReport - SAP2000 to Mathcad Report Generator'),
-           StringStruct('FileVersion', '1.0.0'),
+           StringStruct('FileVersion', '1.1.0'),
            StringStruct('InternalName', 'ezReport'),
            StringStruct('LegalCopyright', 'Copyright (C) 2025 Alex Xu. All rights reserved.'),
            StringStruct('OriginalFilename', 'ezReport.exe'),
            StringStruct('ProductName', 'ezReport'),
-           StringStruct('ProductVersion', '1.0.0')])
+           StringStruct('ProductVersion', '1.1.0')])
       ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
